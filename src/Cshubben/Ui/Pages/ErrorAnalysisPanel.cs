@@ -2,6 +2,7 @@ using System.Globalization;
 using Cshubben.Core.Features.Claude;
 using Cshubben.Core.Features.Errors;
 using Cshubben.Core.Features.GitHub;
+using Cshubben.Core.Features.Notes;
 using Cshubben.Core.Features.Settings;
 using Cshubben.Core.Logic;
 using Cshubben.Services;
@@ -53,7 +54,8 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
             if (cached is not { } c) return;
             try
             {
-                var note = ErrorNote.Build(app.App, group, c.Result.Text, c.Basis, c.Lookups, c.Result.Model, c.At);
+                var draft = ErrorNote.Build(app.App, group, c.Result.Text, c.Basis, c.Lookups, c.Result.Model, c.At);
+                var note = Note.Create(draft.Title, draft.Body, draft.Tags, Array.Empty<NoteLink>(), false);
                 NotesPage.Store.SaveAsync(note).GetAwaiter().GetResult();
                 setSaved("Saved to notes.");
             }

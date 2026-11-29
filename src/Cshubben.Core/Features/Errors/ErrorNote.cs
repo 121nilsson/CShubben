@@ -1,7 +1,9 @@
 using System.Globalization;
-using Cshubben.Core.Features.Notes;
 
 namespace Cshubben.Core.Features.Errors;
+
+/// <summary>The text of a note about an analysis. The app turns it into a note (features do not reference each other).</summary>
+public sealed record ErrorNoteDraft(string Title, string Body, IReadOnlyList<string> Tags);
 
 /// <summary>
 /// The note made from a saved error analysis: Claude's answer plus what it was based on, so the note can be judged later
@@ -9,8 +11,8 @@ namespace Cshubben.Core.Features.Errors;
 /// </summary>
 public static class ErrorNote
 {
-    public static Note Build(
-        string app, ErrorGroup group, string answer, string basis, string? lookups, string model, DateTimeOffset at, DateTimeOffset? now = null)
+    public static ErrorNoteDraft Build(
+        string app, ErrorGroup group, string answer, string basis, string? lookups, string model, DateTimeOffset at)
     {
         var title = "Error: " + Cut(group.Title, 80) + " (" + app + ")";
         var lines = new List<string>
@@ -26,7 +28,7 @@ public static class ErrorNote
         };
         if (!string.IsNullOrWhiteSpace(lookups)) lines.Add(lookups!);
 
-        return Note.Create(title, string.Join("\n", lines), new[] { "claude", "errors" }, Array.Empty<NoteLink>(), false, now);
+        return new ErrorNoteDraft(title, string.Join("\n", lines), new[] { "claude", "errors" });
     }
 
     private static string Utc(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture);
