@@ -67,6 +67,24 @@ public static class AzureKql
         + " | where TimeGenerated >= " + Time(window.Start) + " and TimeGenerated < " + Time(window.End)
         + " | top " + Math.Clamp(limit, 1, 1000).ToString(CultureInfo.InvariantCulture) + " by TimeGenerated desc";
 
+    /// <summary>
+    /// Every trace of one application, of any severity, plus its exceptions, between two moments, oldest first; of one instance when
+    /// <paramref name="pod"/> is given. Exceptions come without their stack: the error that is being analysed is given in full elsewhere.
+    /// </summary>
+    public static string AroundLines(DateTimeOffset from, DateTimeOffset to, string app, string? pod, int limit)
+    {
+        var instance = string.IsNullOrEmpty(pod) ? "" : " and AppRoleInstance == " + Quote(pod);
+        return "union"
+            + " (AppExceptions | where AppRoleName == " + Quote(app) + instance
+            + " | project TimeGenerated, Pod = AppRoleInstance, Level = \"Error\", ExceptionType, Message = OuterMessage, Stack = \"\"),"
+            + " (AppTraces | where AppRoleName == " + Quote(app) + instance
+            + " | project TimeGenerated, Pod = AppRoleInstance,"
+            + " Level = case(SeverityLevel >= 4, \"Critical\", SeverityLevel == 3, \"Error\", SeverityLevel == 2, \"Warning\", SeverityLevel == 1, \"Information\", \"Verbose\"),"
+            + " ExceptionType = \"\", Message, Stack = \"\")"
+            + " | where TimeGenerated >= " + Time(from) + " and TimeGenerated < " + Time(to)
+            + " | top " + Math.Clamp(limit, 1, 1000).ToString(CultureInfo.InvariantCulture) + " by TimeGenerated asc";
+    }
+
     /// <summary>The rows of a tool answer: <c>{"results":[...]}</c> or a bare array.</summary>
     public static IReadOnlyList<JsonElement> Rows(string text)
     {
@@ -249,6 +267,14 @@ public sealed class AzureLogsErrorSource : IErrorSource
 
         var text = await RunAsync("AppTraces", AzureKql.ErrorCounts(window, _query.IncludeWarnings), 5000, cancellationToken, hours).ConfigureAwait(false);
         return new LastWeekLogs(AzureKql.ParseCounts(text, window), true);
+    }
+
+    public async Task<IReadOnlyList<LogEntry>> LoadAroundAsync(
+        string app, string pod, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken cancellationToken = default)
+    {
+        var hours = AzureKql.LookbackHours(_clock(), new ErrorWindow(from, to - from, 1));
+        var text = await RunAsync("AppTraces", AzureKql.AroundLines(from, to, app, pod, limit), limit, cancellationToken, hours).ConfigureAwait(false);
+        return AzureKql.ParseLines(text, app);
     }
 
     /// <summary>A cheap check for the Test connection button: counts the traces of the last hour.</summary>

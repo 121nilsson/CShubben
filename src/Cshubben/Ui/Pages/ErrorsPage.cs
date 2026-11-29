@@ -404,6 +404,9 @@ sealed class ErrorsPage : Component<PageContext>
             var complete = GroupSampling.IsComplete(found, lineLimit);
             var ordered = GroupOrdering.Order(found, sort, window, now, complete);
 
+            // What Claude is shown next to one error: how the application is doing, when the spike began and after which deployment.
+            var evidence = new ErrorEvidence(app, window, onset, startLink, weeklyLine, complete, found, deploys);
+
             var items = new List<Element?>
             {
                 found.Count > 1 ? SortBar(sort, setSort) : null,
@@ -412,7 +415,7 @@ sealed class ErrorsPage : Component<PageContext>
                     : Kit.Muted("ⓘ Showing the newest " + lineLimit + " log lines. Older errors are counted in the chart but not listed here, and \"new\" is not shown.").TextWrapping(),
             };
             items.AddRange(ordered.Select(g => (Element?)GroupCard(
-                ctx.Services, errors, app, g, window, now, deploys, running, complete,
+                ctx.Services, errors, app, g, window, now, deploys, running, complete, evidence,
                 expanded == g.Key, () => setExpanded(expanded == g.Key ? "" : g.Key)).WithKey(g.Key)));
             list = VStack(8, items.Where(i => i is not null).Select(i => i!).ToArray());
         }
@@ -451,6 +454,7 @@ sealed class ErrorsPage : Component<PageContext>
         IReadOnlyList<DeployedVersion> deploys,
         DeployedVersion? running,
         bool complete,
+        ErrorEvidence evidence,
         bool open,
         Action toggle)
     {
@@ -508,7 +512,7 @@ sealed class ErrorsPage : Component<PageContext>
             firstSeenAfter is null ? null : Kit.Muted(ErrorsText.DeployLine("First seen", firstSeenAfter)).TextWrapping(),
             meta,
             toggleButton,
-            open ? Details(services, errors, app, group, now, status, firstSeenAfter, running) : null));
+            open ? Details(services, errors, app, group, now, status, firstSeenAfter, running, evidence.ForGroup(status, firstSeenAfter)) : null));
 
         return body.WithKey(group.Key);
     }
@@ -532,7 +536,8 @@ sealed class ErrorsPage : Component<PageContext>
         DateTimeOffset now,
         GroupStatus status,
         DeployLink? firstSeenAfter,
-        DeployedVersion? running)
+        DeployedVersion? running,
+        ErrorEvidence evidence)
     {
         const string mono = "Cascadia Mono, Consolas";
         var repo = RepoBindings.RepoForNamespace(errors, group.Method) ?? RepoBindings.RepoFor(errors, app.App);
@@ -590,7 +595,7 @@ sealed class ErrorsPage : Component<PageContext>
             ? null
             : FlexColumn(Label("Pods"), Code(string.Join("\n", group.Pods))) with { RowGap = 4 };
 
-        var analysis = ErrorAnalysisPanel.Build(new ErrorAnalysisProps(services, errors, app, group)).WithKey("analysis|" + group.Key);
+        var analysis = ErrorAnalysisPanel.Build(new ErrorAnalysisProps(services, errors, app, group, evidence)).WithKey("analysis|" + group.Key);
 
         return Border(FlexColumn(analysis, where, actions, issue, trace, occurrences, pods) with { RowGap = 12 })
             .Padding(0, 6, 0, 0);

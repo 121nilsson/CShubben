@@ -23,6 +23,15 @@ public interface IErrorSource
     /// (see <see cref="WeeklyBaseline"/>), after checking that the logs reach back that far.
     /// </summary>
     Task<LastWeekLogs> LoadLastWeekAsync(ErrorWindow current, CancellationToken cancellationToken = default);
+
+    /// <summary>
+    /// The log lines of any level that one pod (the whole application when <paramref name="pod"/> is empty) wrote between
+    /// <paramref name="from"/> and <paramref name="to"/>, oldest first, at most <paramref name="limit"/>. What the application did just
+    /// before an error is often the cause. A source that cannot read them returns nothing.
+    /// </summary>
+    Task<IReadOnlyList<LogEntry>> LoadAroundAsync(
+        string app, string pod, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<LogEntry>>(Array.Empty<LogEntry>());
 }
 
 /// <summary>What to read from Grafana. The caller builds it from the settings (this slice does not know about settings).</summary>
@@ -79,6 +88,13 @@ public sealed class GrafanaErrorSource : IErrorSource
 
         var series = await _client.GetErrorSeriesAsync(source, window, _query.Namespace, _query.IncludeWarnings, cancellationToken).ConfigureAwait(false);
         return new LastWeekLogs(series, true);
+    }
+
+    public async Task<IReadOnlyList<LogEntry>> LoadAroundAsync(
+        string app, string pod, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken cancellationToken = default)
+    {
+        var source = await SourceAsync(cancellationToken).ConfigureAwait(false);
+        return await _client.GetLinesBetweenAsync(source, from, to, _query.Namespace, app, pod, limit, cancellationToken).ConfigureAwait(false);
     }
 
     private async Task<LokiDatasource> SourceAsync(CancellationToken cancellationToken) =>

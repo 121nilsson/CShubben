@@ -14,7 +14,7 @@ using static Microsoft.UI.Reactor.Factories;
 
 namespace Cshubben.Ui.Pages;
 
-sealed record ErrorAnalysisProps(AppServices Services, ErrorsSettings Errors, AppSpike App, ErrorGroup Group);
+sealed record ErrorAnalysisProps(AppServices Services, ErrorsSettings Errors, AppSpike App, ErrorGroup Group, ErrorEvidence? Evidence = null);
 
 /// <summary>An analysis kept for the session, with what it was based on.</summary>
 sealed record ErrorAnalysisCache(ClaudeResult Result, string Basis, DateTimeOffset At, int Redactions = 0);
@@ -76,8 +76,19 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                     basis = "Not connected to GitHub, so Claude only saw the log lines.";
                 }
 
+                // What the application logged just before the error. Extra context: when it cannot be read the analysis still runs.
+                var evidence = Props.Evidence;
+                if (evidence is not null && group.Samples is { Count: > 0 } samples)
+                {
+                    setStage("Reading the log lines around the error…");
+                    var around = await ErrorsServices.LogContextAsync(services, errors, app.App, samples[0], CancellationToken.None);
+                    evidence = evidence with { LogContext = around };
+                }
+
+                if (evidence is not null) basis += " " + ErrorEvidenceText.Describe(evidence, group);
+
                 setStage("Claude is analysing the error…");
-                var prompt = ErrorPrompts.Analyze(app.App, group, context, DateTimeOffset.UtcNow);
+                var prompt = ErrorPrompts.Analyze(app.App, group, context, DateTimeOffset.UtcNow, evidence);
                 var result = await claude.RunAsync(
                     new ClaudeRequest(prompt.SystemPrompt, prompt.UserPrompt) { Feature = ClaudeFeature.ErrorAnalysis }, CancellationToken.None);
 
