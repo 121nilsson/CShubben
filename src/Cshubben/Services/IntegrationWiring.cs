@@ -41,6 +41,7 @@ static class IntegrationWiring
         IntegrationServices.Claude = RealClaudeAssistant.CreateDefault(services.Secrets, () => services.Settings);
         IntegrationServices.Linear = new RealLinearData(services.Secrets, services.Http, () => services.GitHub?.GraphQl);
         IntegrationServices.Actions = new SettingsGatedActions(services);
+        IntegrationServices.PrAssist = new RealPrAssist(services);
     }
 }
 
