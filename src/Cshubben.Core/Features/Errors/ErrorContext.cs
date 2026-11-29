@@ -100,9 +100,17 @@ public static class ErrorPrompts
         + "**What happened**, **Likely cause**, **Already fixed?**, **Suggested fix**, **What to check**. Point to files and line numbers. "
         + "Say plainly when the evidence is not enough and name what is missing; do not invent code you were not shown. "
         + "'Already fixed?' must rely only on the diff and commit list you were given: say yes, probably, no or unknown, and why. "
-        + "Values like <email>, <token>, <ip>, <personal-id> and <redacted> replace sensitive data that was removed on purpose; do not ask for it.";
+        + "Values like <email>, <token>, <ip>, <personal-id> and <redacted> replace sensitive data that was removed on purpose; do not ask for it. "
+        + "The message can also hold a spike timeline, the other errors of the application, the recent deployments and the log lines around the error. "
+        + "Use them: say whether this error is new or old, whether a deployment lines up with it, whether it looks like a symptom of another error, "
+        + "and what the application logged just before it. In **Likely cause** give the evidence for it (times, deployments, lines) and one "
+        + "alternative explanation when there is one. Times are UTC. If a section says its lines could not be read, say what that leaves open.";
 
-    public static ErrorPrompt Analyze(string app, ErrorGroup group, ErrorCodeContext? context, DateTimeOffset now)
+    /// <summary>
+    /// The prompt for one error. <paramref name="evidence"/> adds the spike timeline, the other errors of the application, the recent
+    /// deployments and the log lines around the error; without it Claude sees the error and the code only.
+    /// </summary>
+    public static ErrorPrompt Analyze(string app, ErrorGroup group, ErrorCodeContext? context, DateTimeOffset now, ErrorEvidence? evidence = null)
     {
         // Logs can hold customer data: what comes from them is cleaned before it goes anywhere.
         var redactions = 0;
@@ -133,6 +141,8 @@ public static class ErrorPrompts
             if (text.Length > MaxLogChars) text = text[..MaxLogChars] + "\n[cut]";
             sb.Append("\n--- Latest log line (").Append(latest.At.UtcDateTime.ToString("u", CultureInfo.InvariantCulture)).Append(") ---\n").Append(text).Append('\n');
         }
+
+        if (evidence is not null) sb.Append(ErrorEvidenceText.Render(evidence, group, now, Safe));
 
         if (context is null)
         {

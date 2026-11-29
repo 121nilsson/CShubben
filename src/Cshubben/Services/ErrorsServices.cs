@@ -145,4 +145,30 @@ static class ErrorsServices
                 }
             }).ConfigureAwait(false);
     }
+
+    /// <summary>
+    /// The log lines of the pod around a log line (what led up to an error), the closest ones. Null, never an error, when the source is
+    /// not set up or the read fails: it is extra context, and the analysis is still worth running without it.
+    /// </summary>
+    public static async Task<IReadOnlyList<LogEntry>?> LogContextAsync(
+        AppServices services, ErrorsSettings settings, string app, LogEntry around, CancellationToken cancellationToken)
+    {
+        if (SourceFor(services, settings) is not { } resolved) return null;
+
+        try
+        {
+            var lines = await resolved.Source.LoadAroundAsync(
+                app,
+                around.Pod,
+                around.At - LogContextWindow.Before,
+                around.At + LogContextWindow.After,
+                LogContextWindow.FetchLimit,
+                cancellationToken).ConfigureAwait(false);
+            return LogContextWindow.Select(lines, around.At);
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return null;
+        }
+    }
 }

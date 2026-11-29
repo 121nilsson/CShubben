@@ -94,6 +94,30 @@ public sealed class GrafanaClient
         return LokiParser.ParseStreams(text);
     }
 
+    /// <summary>
+    /// The lines of one application (of one pod when <paramref name="pod"/> is given) between two moments, of any level, oldest first.
+    /// When there are more than <paramref name="limit"/> the newest are the ones that are left out.
+    /// </summary>
+    public async Task<IReadOnlyList<LogEntry>> GetLinesBetweenAsync(
+        LokiDatasource source,
+        DateTimeOffset from,
+        DateTimeOffset to,
+        string ns,
+        string app,
+        string? pod,
+        int limit,
+        CancellationToken cancellationToken = default)
+    {
+        var path = Loki(source, "query_range")
+                   + "?query=" + Uri.EscapeDataString(LogQl.AroundLines(ns, app, pod))
+                   + "&start=" + Seconds(from)
+                   + "&end=" + Seconds(to)
+                   + "&limit=" + Math.Clamp(limit, 1, 1000).ToString(CultureInfo.InvariantCulture)
+                   + "&direction=forward";
+        var text = await GetAsync(path, cancellationToken).ConfigureAwait(false);
+        return LokiParser.ParseStreams(text);
+    }
+
     /// <summary>A cheap check for the Test connection button. Returns what was found.</summary>
     public async Task<string> TestAsync(string? configuredUid, CancellationToken cancellationToken = default)
     {

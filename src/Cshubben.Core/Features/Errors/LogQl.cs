@@ -12,6 +12,7 @@ public static class LogQl
     public const string AppLabel = "appname";
     public const string NamespaceLabel = "namespace";
     public const string LevelLabel = "loglevel";
+    public const string PodLabel = "pod";
 
     /// <summary>Quotes a string for LogQL: backslash, double quote and control characters are escaped.</summary>
     public static string Quote(string value)
@@ -58,4 +59,15 @@ public static class LogQl
 
     /// <summary>The error lines of one application.</summary>
     public static string Lines(string ns, string app, bool includeWarnings) => Selector(ns, app, includeWarnings);
+
+    /// <summary>
+    /// Every line of one application, of any level, and of one pod when <paramref name="pod"/> is given: what the application logged
+    /// around an error.
+    /// </summary>
+    public static string AroundLines(string ns, string app, string? pod)
+    {
+        var parts = new List<string> { NamespaceLabel + "=" + Quote(ns), AppLabel + "=" + Quote(app) };
+        if (!string.IsNullOrEmpty(pod)) parts.Add(PodLabel + "=" + Quote(pod));
+        return "{" + string.Join(", ", parts) + "}";
+    }
 }
