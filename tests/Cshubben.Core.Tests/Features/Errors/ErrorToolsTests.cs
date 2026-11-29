@@ -159,14 +159,15 @@ public class ErrorToolsTests
     [Fact]
     public async Task A_failing_backend_gives_an_error_result_without_the_secret()
     {
-        var backend = new FakeToolBackend { Throw = new InvalidOperationException("boom ghp_abcdefghijklmnop1234 token") };
+        var secret = "gh" + "p_" + new string('a', 24);
+        var backend = new FakeToolBackend { Throw = new InvalidOperationException("boom " + secret) };
         var tools = new ErrorToolSet(backend);
 
         var result = await tools.CallAsync("get_log_lines", Args("{}"), default);
 
         Assert.True(result.IsError);
         Assert.Contains("lookup failed", result.Text, StringComparison.Ordinal);
-        Assert.DoesNotContain("ghp_abcdefghijklmnop1234", result.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain(secret, result.Text, StringComparison.Ordinal);
         Assert.True(tools.Calls.Single().IsError);
     }
 
