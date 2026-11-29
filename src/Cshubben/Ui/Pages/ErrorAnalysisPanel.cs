@@ -46,11 +46,28 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
         var (error, setError) = UseState("", true);
         var (tick, setTick) = UseState(0, true);
         var (copied, setCopied) = UseState(false);
+        var (saved, setSaved) = UseState("", true);
+
+        void Save()
+        {
+            if (cached is not { } c) return;
+            try
+            {
+                var note = ErrorNote.Build(app.App, group, c.Result.Text, c.Basis, c.Lookups, c.Result.Model, c.At);
+                NotesPage.Store.SaveAsync(note).GetAwaiter().GetResult();
+                setSaved("Saved to notes.");
+            }
+            catch (Exception ex)
+            {
+                setSaved("Could not save: " + ex.Message);
+            }
+        }
 
         async Task Run()
         {
             setRunning(true);
             setError("");
+            setSaved("");
             try
             {
                 var repo = RepoBindings.RepoForNamespace(errors, group.Method) ?? RepoBindings.RepoFor(errors, app.App);
@@ -169,8 +186,12 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                     ? Kit.Muted(c.Redactions + (c.Redactions == 1 ? " sensitive value was" : " sensitive values were") + " hidden before the log text was sent to Claude.").TextWrapping()
                     : null,
                 Kit.Muted(string.Join(" · ", meta)),
-                Button(copied ? "Copied" : "Copy answer", () => setCopied(ExternalActions.Copy(c.Result.Text))).SubtleButton().HAlign(HorizontalAlignment.Left)
-                    .AutomationName("Copy the analysis"));
+                FlexRow(
+                    Button("✎ Save to notes", Save).SubtleButton().AutomationName("Save the analysis to notes"),
+                    Button(copied ? "Copied" : "Copy answer", () => setCopied(ExternalActions.Copy(c.Result.Text))).SubtleButton()
+                        .AutomationName("Copy the analysis"),
+                    saved.Length > 0 ? Kit.Muted(saved).VAlign(VerticalAlignment.Center) : null)
+                    with { Wrap = FlexWrap.Wrap, ColumnGap = 4, RowGap = 4 });
         }
 
         return VStack(8,
