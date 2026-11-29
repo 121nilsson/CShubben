@@ -409,7 +409,7 @@ public class McpProtocolTests
     private static ErrorToolSet Tools(FakeToolBackend? backend = null) => new(backend ?? new FakeToolBackend());
 
     private static async Task<JsonNode> Call(string request, ErrorToolSet? tools = null) =>
-        JsonNode.Parse((await ErrorToolProtocol.HandleAsync(request, tools ?? Tools(), default))!)!;
+        JsonNode.Parse((await McpProtocol.HandleAsync(request, tools ?? Tools(), "cshubben", default))!)!;
 
     [Fact]
     public async Task Initialize_echoes_the_protocol_version_and_offers_tools()
