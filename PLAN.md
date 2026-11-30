@@ -69,7 +69,7 @@ Every view should keep "Open on GitHub" one click away.
   suggestions) behind "Allow writes to GitHub" in Settings (dry run otherwise), Actions and deployments (Drift), repository directory with watch and Important flags.
 - **Linear** (`Features/Linear`): client, page and detail panel, PR↔issue reconciliation, create/link issue from a PR, note or error group.
   Not built: team board / cycle progress view.
-- **Claude** (`Features/Claude`): `claude -p` runner, locator, prompts with untrusted-data framing, model and effort per function (`ClaudeFeature`,
+- **Claude** (`Features/Claude`; the last Today's briefing is kept in `briefing.json` per GitHub user and shown again after a restart: `BriefingStore`): `claude -p` runner, locator, prompts with untrusted-data framing, model and effort per function (`ClaudeFeature`,
   `AppSettings.ClaudeProfiles`; order: user choice, function default, general setting). Used for the overview briefing, PR summary / explain / questions,
   review draft, code questions, the **Claude page** (`Features/Digest`: summaries of merged PRs for yesterday / 7 / 30 days / this year, free question,
   per-run override; runs only on a button press) and Errors analysis.

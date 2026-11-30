@@ -1,5 +1,6 @@
 using System.Globalization;
 using Cshubben.Core.Features.Claude;
+using Cshubben.Core.Features.Notes;
 using Cshubben.Core.Logic;
 using Cshubben.Core.Model;
 using Cshubben.Services;
@@ -25,6 +26,30 @@ sealed class BriefingCard : Component<BriefingProps>
     /// <summary>The last generated briefing. Null until one was generated (or, in demo mode, until the first render).</summary>
     public static BriefingCache? Cached { get; set; }
 
+    private static readonly Lazy<BriefingStore> Store = new(() => new BriefingStore(BriefingStore.DefaultPath(AppPaths.DataDirectory)));
+    private static bool _restored;
+
+    /// <summary>After a restart the last briefing is read from disk once (for the signed-in user), so it need not be paid for twice.</summary>
+    private static void RestoreOnce(string viewer)
+    {
+        if (_restored || viewer.Length == 0) return;
+        _restored = true;
+        if (Store.Value.Load(viewer) is { } saved)
+            Cached ??= new BriefingCache(saved.Result, saved.At, saved.Model, saved.CostUsd, false);
+    }
+
+    private static void Remember(string viewer, BriefingResult result, DateTimeOffset at, string model, double costUsd)
+    {
+        try
+        {
+            Store.Value.Save(new SavedBriefing(viewer, result, at, model, costUsd));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Keeping it is a convenience; the briefing is still shown.
+        }
+    }
+
     public override Element Render()
     {
         var snap = Props.Snapshot;
@@ -36,6 +61,7 @@ sealed class BriefingCard : Component<BriefingProps>
         var (tick, setTick) = UseState(0, true);
         var (expanded, setExpanded) = UseState(false);
 
+        if (!claude.IsDemo) RestoreOnce(snap.Viewer);
         if (Cached is null && claude.IsDemo)
             Cached = new BriefingCache(DemoClaudeData.Briefing(snap), snap.At, "demo", 0, true);
         var cache = Cached;
@@ -62,7 +88,11 @@ sealed class BriefingCard : Component<BriefingProps>
                     {
                         var parsed = BriefingParser.Parse(result.Text);
                         if (parsed is null) setError("Claude's answer could not be read as a briefing. Try again.");
-                        else Cached = new BriefingCache(parsed, DateTimeOffset.UtcNow, result.Model, result.CostUsd, false);
+                        else
+                        {
+                            Cached = new BriefingCache(parsed, DateTimeOffset.UtcNow, result.Model, result.CostUsd, false);
+                            Remember(snap.Viewer, parsed, Cached.At, result.Model, result.CostUsd);
+                        }
                     }
                 }
             }
