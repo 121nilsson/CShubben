@@ -12,5 +12,8 @@ static class IntegrationServices
 
     public static IInspectorActions Actions { get; set; } = new DemoInspectorActions();
 
+    /// <summary>The extra context and lookup tools for "Ask Claude" on a pull request. None in demo mode.</summary>
+    public static IPrAssist PrAssist { get; set; } = new NoPrAssist();
+
     public static ILinearData Linear { get; set; } = new DemoLinearData();
 }

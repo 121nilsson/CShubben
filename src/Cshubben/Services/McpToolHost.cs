@@ -3,27 +3,33 @@ using System.Net.Sockets;
 using System.Security.Cryptography;
 using System.Text;
 using Cshubben.Core.Features.Claude;
-using Cshubben.Core.Features.Errors;
+using Cshubben.Core.Shared;
 
 namespace Cshubben.Services;
 
 /// <summary>
-/// A small MCP server on 127.0.0.1 that lives for one analysis. Claude Code connects to it with a random bearer token, so the
+/// A small MCP server on 127.0.0.1 that lives for one Claude run. Claude Code connects to it with a random bearer token, so the
 /// lookups run in this app: they use the app's own log and GitHub access and every answer is redacted and cut by
-/// <see cref="ErrorToolSet"/> before Claude sees it. Claude never gets the Grafana, Azure or GitHub credentials.
+/// the tool set before Claude sees it. Claude never gets the Grafana, Azure or GitHub credentials.
 /// </summary>
-sealed class ErrorToolHost : IDisposable
+sealed class McpToolHost : IDisposable
 {
     private const int MaxBodyBytes = 256 * 1024;
     private readonly HttpListener _listener = new();
     private readonly CancellationTokenSource _stop = new();
-    private readonly ErrorToolSet _tools;
+    private readonly IMcpToolSet _tools;
+    private readonly string _serverName;
+    private readonly IReadOnlyList<string> _allowed;
+    private readonly int _maxTurns;
     private readonly byte[] _expected;
     private readonly string _host;
 
-    private ErrorToolHost(ErrorToolSet tools, int port, string token)
+    private McpToolHost(IMcpToolSet tools, string serverName, IReadOnlyList<string> allowed, int maxTurns, int port, string token)
     {
         _tools = tools;
+        _serverName = serverName;
+        _allowed = allowed;
+        _maxTurns = maxTurns;
         _expected = Encoding.UTF8.GetBytes("Bearer " + token);
         _host = "127.0.0.1:" + port.ToString(System.Globalization.CultureInfo.InvariantCulture);
         _listener.Prefixes.Add("http://" + _host + "/mcp/");
@@ -37,15 +43,15 @@ sealed class ErrorToolHost : IDisposable
 
     /// <summary>What to hand to <see cref="ClaudeRequest.Tools"/>.</summary>
     public ClaudeToolAccess Access =>
-        new(ErrorToolSet.ServerName, "http://" + _host + "/mcp/", Token, ErrorToolSet.QualifiedNames, ErrorToolSet.MaxCalls + 3);
+        new(_serverName, "http://" + _host + "/mcp/", Token, _allowed, _maxTurns);
 
     /// <summary>Starts the server on a free port. Null when it could not listen (then the analysis runs without tools).</summary>
-    public static ErrorToolHost? TryStart(ErrorToolSet tools)
+    public static McpToolHost? TryStart(IMcpToolSet tools, string serverName, IReadOnlyList<string> allowed, int maxTurns)
     {
         for (var attempt = 0; attempt < 5; attempt++)
         {
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
-            var host = new ErrorToolHost(tools, FreePort(), token);
+            var host = new McpToolHost(tools, serverName, allowed, maxTurns, FreePort(), token);
             try
             {
                 host._listener.Start();
@@ -137,7 +143,7 @@ sealed class ErrorToolHost : IDisposable
                 return;
             }
 
-            var answer = await ErrorToolProtocol.HandleAsync(body, _tools, _stop.Token).ConfigureAwait(false);
+            var answer = await McpProtocol.HandleAsync(body, _tools, _serverName, _stop.Token).ConfigureAwait(false);
             if (answer is null)
             {
                 response.StatusCode = 202;

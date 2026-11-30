@@ -2,6 +2,7 @@ using System.Globalization;
 using Cshubben.Core.Features.Claude;
 using Cshubben.Core.Features.Errors;
 using Cshubben.Core.Features.GitHub;
+using Cshubben.Core.Features.Notes;
 using Cshubben.Core.Features.Settings;
 using Cshubben.Core.Logic;
 using Cshubben.Services;
@@ -46,11 +47,29 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
         var (error, setError) = UseState("", true);
         var (tick, setTick) = UseState(0, true);
         var (copied, setCopied) = UseState(false);
+        var (saved, setSaved) = UseState("", true);
+
+        void Save()
+        {
+            if (cached is not { } c) return;
+            try
+            {
+                var draft = ErrorNote.Build(app.App, group, c.Result.Text, c.Basis, c.Lookups, c.Result.Model, c.At);
+                var note = Note.Create(draft.Title, draft.Body, draft.Tags, Array.Empty<NoteLink>(), false);
+                NotesPage.Store.SaveAsync(note).GetAwaiter().GetResult();
+                setSaved("Saved to notes.");
+            }
+            catch (Exception ex)
+            {
+                setSaved("Could not save: " + ex.Message);
+            }
+        }
 
         async Task Run()
         {
             setRunning(true);
             setError("");
+            setSaved("");
             try
             {
                 var repo = RepoBindings.RepoForNamespace(errors, group.Method) ?? RepoBindings.RepoFor(errors, app.App);
@@ -91,7 +110,7 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                 var prompt = ErrorPrompts.Analyze(app.App, group, context, DateTimeOffset.UtcNow, evidence);
                 // Lookup tools: a loopback server of this app, so every answer is redacted and cut before Claude sees it.
                 ErrorToolSet? tools = null;
-                ErrorToolHost? host = null;
+                McpToolHost? host = null;
                 var request = new ClaudeRequest(prompt.SystemPrompt, prompt.UserPrompt) { Feature = ClaudeFeature.ErrorAnalysis };
                 if (!claude.IsDemo && ErrorsServices.SourceFor(services, errors) is { } resolved && group.Samples is { Count: > 0 } found)
                 {
@@ -101,7 +120,7 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                         resolved.Source, services.GitHub?.Rest, app.App, errors.Bindings.Select(b => b.App).ToList(), found[0].At,
                         repo, repos, context?.Deployed?.Sha, context?.DefaultBranch ?? "main");
                     tools = new ErrorToolSet(backend);
-                    host = ErrorToolHost.TryStart(tools);
+                    host = McpToolHost.TryStart(tools, ErrorToolSet.ServerName, ErrorToolSet.QualifiedNames, ErrorToolSet.MaxCalls + 3);
                     if (host is not null)
                     {
                         prompt = ErrorPrompts.WithTools(prompt);
@@ -169,8 +188,12 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                     ? Kit.Muted(c.Redactions + (c.Redactions == 1 ? " sensitive value was" : " sensitive values were") + " hidden before the log text was sent to Claude.").TextWrapping()
                     : null,
                 Kit.Muted(string.Join(" · ", meta)),
-                Button(copied ? "Copied" : "Copy answer", () => setCopied(ExternalActions.Copy(c.Result.Text))).SubtleButton().HAlign(HorizontalAlignment.Left)
-                    .AutomationName("Copy the analysis"));
+                FlexRow(
+                    Button("✎ Save to notes", Save).SubtleButton().AutomationName("Save the analysis to notes"),
+                    Button(copied ? "Copied" : "Copy answer", () => setCopied(ExternalActions.Copy(c.Result.Text))).SubtleButton()
+                        .AutomationName("Copy the analysis"),
+                    saved.Length > 0 ? Kit.Muted(saved).VAlign(VerticalAlignment.Center) : null)
+                    with { Wrap = FlexWrap.Wrap, ColumnGap = 4, RowGap = 4 });
         }
 
         return VStack(8,

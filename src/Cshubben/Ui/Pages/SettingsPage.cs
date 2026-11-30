@@ -186,7 +186,7 @@ sealed class SettingsPage : Component<PageContext>
         var modelItems = new[] { "Default" }.Concat(ClaudeOptions.Models).ToArray();
         var effortItems = new[] { "Default" }.Concat(ClaudeOptions.Efforts).ToArray();
         var claudeCard = Kit.SettingsCard("Claude",
-            "Summaries, briefings and review drafts run through the `claude` command line tool with no tools enabled.",
+            "Summaries and briefings run through the `claude` command line tool with no tools enabled. Error analyses and pull request reviews, explanations and questions may call a few read-only lookup tools that this app serves on your own computer; every answer is cut, and what Claude looked up is shown under the answer.",
             Row("Claude CLI", Text(claude is null ? "Checking..." : claude.Path ?? "Not found. Install Claude Code or set CSHUBBEN_CLAUDE_PATH.")),
             Row("Version", Text(claude?.Version ?? "-")),
             Row("Sign-in", Text(claude?.Auth ?? "-")),

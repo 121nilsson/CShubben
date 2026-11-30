@@ -2,6 +2,7 @@ using System.Text.Json;
 using System.Text.Json.Nodes;
 using Cshubben.Core.Features.Claude;
 using Cshubben.Core.Features.Errors;
+using Cshubben.Core.Shared;
 using Xunit;
 
 namespace Cshubben.Core.Tests.Errors;
@@ -49,9 +50,9 @@ internal sealed class FakeToolBackend : IErrorToolBackend
         return Task.FromResult(Files.TryGetValue(path, out var text) ? new RepoFile(path, text) : null);
     }
 
-    public Task<IReadOnlyList<RepoEntry>?> ListFilesAsync(string repo, string path, string reference, CancellationToken cancellationToken) =>
-        Task.FromResult<IReadOnlyList<RepoEntry>?>(path == "src"
-            ? new[] { new RepoEntry("Foo.cs", false), new RepoEntry("Services", true) }
+    public Task<IReadOnlyList<RepoTreeEntry>?> ListFilesAsync(string repo, string path, string reference, CancellationToken cancellationToken) =>
+        Task.FromResult<IReadOnlyList<RepoTreeEntry>?>(path == "src"
+            ? new[] { new RepoTreeEntry("Foo.cs", false), new RepoTreeEntry("Services", true) }
             : null);
 
     public Task<RepoCompare?> CompareAsync(string repo, string baseRef, string headRef, CancellationToken cancellationToken) =>
@@ -403,12 +404,12 @@ public class ErrorToolsTests
     }
 }
 
-public class ErrorToolProtocolTests
+public class McpProtocolTests
 {
     private static ErrorToolSet Tools(FakeToolBackend? backend = null) => new(backend ?? new FakeToolBackend());
 
     private static async Task<JsonNode> Call(string request, ErrorToolSet? tools = null) =>
-        JsonNode.Parse((await ErrorToolProtocol.HandleAsync(request, tools ?? Tools(), default))!)!;
+        JsonNode.Parse((await McpProtocol.HandleAsync(request, tools ?? Tools(), "cshubben", default))!)!;
 
     [Fact]
     public async Task Initialize_echoes_the_protocol_version_and_offers_tools()
@@ -458,7 +459,7 @@ public class ErrorToolProtocolTests
     [Fact]
     public async Task Notifications_get_no_answer()
     {
-        Assert.Null(await ErrorToolProtocol.HandleAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", Tools(), default));
+        Assert.Null(await McpProtocol.HandleAsync("{\"jsonrpc\":\"2.0\",\"method\":\"notifications/initialized\"}", Tools(), "cshubben", default));
     }
 
     [Fact]
