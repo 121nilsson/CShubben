@@ -69,7 +69,7 @@ Every view should keep "Open on GitHub" one click away.
   suggestions) behind "Allow writes to GitHub" in Settings (dry run otherwise), Actions and deployments (Drift), repository directory with watch and Important flags.
 - **Linear** (`Features/Linear`): client, page and detail panel, PR↔issue reconciliation, create/link issue from a PR, note or error group.
   Not built: team board / cycle progress view.
-- **Claude** (`Features/Claude`): `claude -p` runner, locator, prompts with untrusted-data framing, model and effort per function (`ClaudeFeature`,
+- **Claude** (`Features/Claude`; the last Today's briefing is kept in `briefing.json` per GitHub user and shown again after a restart: `BriefingStore`): `claude -p` runner, locator, prompts with untrusted-data framing, model and effort per function (`ClaudeFeature`,
   `AppSettings.ClaudeProfiles`; order: user choice, function default, general setting). Used for the overview briefing, PR summary / explain / questions,
   review draft, code questions, the **Claude page** (`Features/Digest`: summaries of merged PRs for yesterday / 7 / 30 days / this year, free question,
   per-run override; runs only on a button press) and Errors analysis.
@@ -114,11 +114,11 @@ Built:
   (`headline`, `cause`, `confidence`, `deploy`, `next_step`; `ErrorTriageParser` refuses anything else and drops a commit id that is not hex) and adds the headline to
   the spike toast. The toast waits at most 60 s for it and at most 2 spikes per check are looked at. Once per application, error and deployment (`ErrorTriageKey`).
   The answer is kept in `error-triage.json` (`ErrorTriageStore`, newest 300) and shown as a card on the application's Errors detail for 24 h with **Right / Wrong**
-  buttons; those verdicts are the set of known answers (nothing reads them back into prompts yet). Log text is redacted as for the analysis. Demo shows a sample card.
+  buttons; those verdicts are the set of known answers: the next first look gets up to 3 right and 2 wrong ones as calibration examples in its prompt (`ErrorTriageStore.Examples`, the same application first; redacted, marked as other errors, copy depth not conclusions), and the Errors settings card shows how many were right, wrong and not rated. Log text is redacted as for the analysis. Demo shows a sample card.
   Not verified with a real spike: the quality of the answers, the cost, the 60 s toast wait.
 
-Not built, in this order: (1) a worktree of the deployed commit for deeper analysis with Read/Grep/Glob and cost caps; (2) use the rated triages: show the score
-in Settings, feed a few "right" ones back as examples, and a way to export them; (3) trace or operation id on
+Not built, in this order: (1) a worktree of the deployed commit for deeper analysis with Read/Grep/Glob and cost caps; (2) a way to export the rated triages (the score and examples are built, see above)
+; (3) trace or operation id on
 `LogEntry` to follow one request across pods; (4) rule-based classes with their own action (e.g. the missing `backend_role` claim: the fix is a PolicyServer
 change, not code); (5) a spike that is already running when the app starts gives no toast; (6) the narrow (640 px) detail view and the issue button have not
 been photographed.
@@ -157,7 +157,7 @@ No real token existed in the sandbox, so none of these have been seen working:
 
 ## Next (suggested order)
 1. Run the "Not verified" list against real accounts and fix what breaks.
-2. Errors: put the rated first looks to use (score, examples), then worktree analysis.
+2. Errors: a worktree of the deployed commit for deeper analysis, with cost caps.
 3. Review: give the Claude review the PR context and lookup tools, a risk-ordered file list, and a "was it useful?" verdict on findings (like the Errors first look);
    fill the inspector Files tab (or remove it).
 4. Notification history (bell); snooze for the "Do next" queue; let the Claude briefing read the same ranked list.

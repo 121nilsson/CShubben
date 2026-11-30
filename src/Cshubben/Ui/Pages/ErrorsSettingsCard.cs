@@ -197,7 +197,11 @@ sealed class ErrorsSettingsCard : Component<PageContext>
 
         var warningsRow = Row("Include warnings", ToggleSwitch(errors.IncludeWarnings, v => Save(errors with { IncludeWarnings = v }), "On", "Off", "Include warnings in the error counts"));
         var triageRow = Row("First look at spikes", ToggleSwitch(errors.AutoTriage, v => Save(errors with { AutoTriage = v }), "On", "Off", "Let Claude take a first look when an application starts to spike"));
-        var triageHelp = Kit.Muted("When an application starts to spike, Claude takes a short first look with a cheap model (haiku, low effort; change it in the Claude settings) and the toast and this page show it. Needs Claude Code and spike notifications. Sends redacted log text; uses tokens.").TextWrapping();
+        var counts = Cshubben.Services.ErrorTriageService.Store.Counts();
+        var triageScore = counts.Right + counts.Wrong + counts.Unrated == 0
+            ? "No first looks yet."
+            : counts.Right + " right, " + counts.Wrong + " wrong and " + counts.Unrated + " not rated so far. Rated ones are shown to Claude as examples (up to 3 right and 2 wrong) the next time.";
+        var triageHelp = Kit.Muted("When an application starts to spike, Claude takes a short first look with a cheap model (haiku, low effort; change it in the Claude settings) and the toast and this page show it. Needs Claude Code and spike notifications. Sends redacted log text; uses tokens. " + triageScore).TextWrapping();
 
         var grafanaSource = errors.Source == ErrorsSettings.SourceGrafana;
         var canTest = grafanaSource ? errors.GrafanaUrl.Length > 0 && hasToken : ErrorsServices.IsConfigured(errors) && signedIn && !azureChanged;
