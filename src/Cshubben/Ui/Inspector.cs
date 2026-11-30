@@ -1,6 +1,7 @@
 using Cshubben.Core.Shared;
 using Cshubben.Core.Logic;
 using Cshubben.Core.Model;
+using Cshubben.Services;
 using Cshubben.Ui.Assist;
 using Cshubben.Ui.Pipeline;
 using Microsoft.UI.Reactor;
@@ -107,7 +108,10 @@ static class Inspector
 
         var facts = Card(VStack(10,
             HStack(12,
-                HStack(8, Avatars.Of(pr.Author, 28), VStack(0, Kit.Muted("Author"), BodyStrong(pr.Author))),
+                HStack(8, Avatars.Of(pr.Author, 28), VStack(0, Kit.Muted("Author"), BodyStrong(pr.Author)),
+                    Button(Favorites.IsFavorite(pr.Author) ? "★" : "☆", () => Favorites.Toggle(pr.Author)).SubtleButton().VAlign(VerticalAlignment.Center)
+                        .ToolTip(Favorites.IsFavorite(pr.Author) ? "Remove " + pr.Author + " from your favourite people" : "Add " + pr.Author + " to your favourite people")
+                        .AutomationName(Favorites.IsFavorite(pr.Author) ? "Remove from favourite people" : "Add to favourite people")),
                 VStack(0, Kit.Muted("Opened"), BodyStrong(Age.Format(pr.CreatedAt, now) + " ago")),
                 VStack(0, Kit.Muted("Updated"), BodyStrong(Age.Format(pr.UpdatedAt, now) + " ago")),
                 VStack(0, Kit.Muted("Comments"), BodyStrong(pr.Comments.ToString()))),

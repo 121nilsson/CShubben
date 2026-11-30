@@ -187,6 +187,7 @@ sealed class AppRoot : Component
         };
         NotificationsHub.SelectPr = id => { setPage(snap.Find(id)?.Role == PrRole.Authored ? Page.Mine : Page.Reviews); Select(id); };
         NotificationsHub.OpenErrors = app => { Pages.ErrorsFocus.Request(app); setPage(Page.Errors); };
+        Favorites.Update(settings.FavoritePeople, people => SaveSettings(settings with { FavoritePeople = people }));
         PipelineServices.Merged = _ => Refresh();
 
         void OpenSettings()

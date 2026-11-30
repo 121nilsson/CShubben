@@ -17,6 +17,13 @@ static class Avatars
     {
         var picture = PersonPicture().DisplayName(login).Width(size).Height(size);
         var url = AppServices.Current.ForcedDemo ? null : imageUrl ?? AvatarUrl.ForGitHub(login, size);
-        return (url is null ? picture : picture.ProfilePicture(url)).AutomationName(login);
+        var face = (url is null ? picture : picture.ProfilePicture(url)).AutomationName(login);
+
+        // A favourite person (Settings, People) gets a thick accent ring, so their pull requests stand out in a long list.
+        if (!Favorites.IsFavorite(login)) return face;
+        return Border(face)
+            .Padding(2).CornerRadius(size / 2 + 4).BorderThickness(2).BorderBrush(Theme.Accent)
+            .ToolTip(login + " (favourite)")
+            .AutomationName(login + ", favourite");
     }
 }
