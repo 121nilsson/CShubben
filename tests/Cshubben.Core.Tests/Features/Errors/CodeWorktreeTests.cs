@@ -97,9 +97,11 @@ public class CodeWorktreeTests
         var args = ClaudeRunner.BuildArguments("sys", "haiku", null, null, new ClaudeCodeAccess("c:/temp/x", 20, 0.5));
 
         Assert.Equal("Read,Grep,Glob", args[args.IndexOf("--tools") + 1]);
-        Assert.Equal("Read,Grep,Glob", args[args.IndexOf("--allowedTools") + 1]);
+        Assert.Equal("Read(/**),Grep(/**),Glob(/**)", args[args.IndexOf("--allowedTools") + 1]);
         Assert.Equal("dontAsk", args[args.IndexOf("--permission-mode") + 1]);
         Assert.Equal("0.50", args[args.IndexOf("--max-budget-usd") + 1]);
+        // A bare "Read" would let Claude read any file on the computer; every rule must be limited to the working directory.
+        Assert.All(args[args.IndexOf("--allowedTools") + 1].Split(','), rule => Assert.EndsWith("(/**)", rule));
         Assert.Equal("20", args[args.IndexOf("--max-turns") + 1]);
         Assert.Contains("--strict-mcp-config", args);
         Assert.DoesNotContain("--mcp-config", args);
@@ -112,7 +114,7 @@ public class CodeWorktreeTests
 
         var args = ClaudeRunner.BuildArguments("sys", "haiku", null, tools, new ClaudeCodeAccess("c:/temp/x", 25, 1.0));
 
-        Assert.Equal("mcp__cshubben__get_log_lines,Read,Grep,Glob", args[args.IndexOf("--allowedTools") + 1]);
+        Assert.Equal("mcp__cshubben__get_log_lines,Read(/**),Grep(/**),Glob(/**)", args[args.IndexOf("--allowedTools") + 1]);
         Assert.Equal("25", args[args.IndexOf("--max-turns") + 1]);
         Assert.Contains("--mcp-config", args);
     }

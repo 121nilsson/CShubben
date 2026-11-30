@@ -44,6 +44,12 @@ public sealed record ClaudeCodeAccess(string Directory, int MaxTurns = ClaudeCod
     public const double DefaultBudgetUsd = 1.0;
 
     public static readonly IReadOnlyList<string> Tools = new[] { "Read", "Grep", "Glob" };
+
+    /// <summary>
+    /// The permission rules that allow those tools. "(/**)" limits each to the working directory: a bare "Read" would also read any file the user can
+    /// (checked: with it Claude read C:/Windows/win.ini; with these rules it is refused in dontAsk mode, for Read, Grep and Glob alike).
+    /// </summary>
+    public static readonly IReadOnlyList<string> AllowRules = new[] { "Read(/**)", "Grep(/**)", "Glob(/**)" };
 }
 
 public sealed record ClaudeRequest(string SystemPrompt, string UserPrompt)
@@ -336,7 +342,7 @@ public sealed class ClaudeRunner
         if (tools is not null || code is not null)
         {
             // Only what is named here may run: dontAsk refuses everything else instead of asking nobody.
-            var allowed = (tools?.AllowedTools ?? Array.Empty<string>()).Concat(code is null ? Array.Empty<string>() : ClaudeCodeAccess.Tools);
+            var allowed = (tools?.AllowedTools ?? Array.Empty<string>()).Concat(code is null ? Array.Empty<string>() : ClaudeCodeAccess.AllowRules);
             args.Add("--allowedTools");
             args.Add(string.Join(",", allowed));
             args.Add("--max-turns");

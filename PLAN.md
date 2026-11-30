@@ -121,8 +121,9 @@ Built:
   buttons; those verdicts are the set of known answers: the next first look gets up to 3 right and 2 wrong ones as calibration examples in its prompt (`ErrorTriageStore.Examples`, the same application first; redacted, marked as other errors, copy depth not conclusions), and the Errors settings card shows how many were right, wrong and not rated. Log text is redacted as for the analysis. Demo shows a sample card.
   Not verified with a real spike: the quality of the answers, the cost, the 60 s toast wait.
 
-Not built, in this order: (1) a worktree of the deployed commit for deeper analysis with Read/Grep/Glob and cost caps; (2) a way to export the rated triages (the score and examples are built, see above)
-; (3) trace or operation id on
+- **Analysis with code** (`CodeWorktree.cs` in Core, `Services/CodeCheckout.cs`, the "Analyse with code" button next to "Ask Claude to analyse", shown when the bound repository has a local clone under the "local clones folder" setting and the deployed commit is known): the deployed commit is checked out into a separate worktree in the temp folder (`git worktree add --detach`, fetching just that commit when the clone lacks it; the clone itself is never changed; the worktree is removed afterwards), and Claude runs in it with only the built-in Read, Grep and Glob, permission mode `dontAsk`, at most 25 steps and $1.00 (`ClaudeCodeAccess`). The allow rules are limited to the working directory (`Read(/**)` and so on): checked by hand that a bare `Read` lets Claude read any file (it read C:/Windows/win.ini), while the scoped rules refuse that for Read, Grep and Glob. The prompt tells Claude the files are data (a CLAUDE.md in the repository is still loaded by Claude Code). The answer says which commit it could read. Not verified on a real clone with the Azure/Grafana flow: what it costs and whether it improves answers.
+Not built, in this order: (1) a way to export the rated triages (the score and examples are built, see above)
+; (2) trace or operation id on
 `LogEntry` to follow one request across pods; (4) rule-based classes with their own action (e.g. the missing `backend_role` claim: the fix is a PolicyServer
 change, not code); (5) a spike that is already running when the app starts gives no toast; (6) the narrow (640 px) detail view and the issue button have not
 been photographed.
@@ -161,7 +162,7 @@ No real token existed in the sandbox, so none of these have been seen working:
 
 ## Next (suggested order)
 1. Run the "Not verified" list against real accounts and fix what breaks.
-2. Errors: a worktree of the deployed commit for deeper analysis, with cost caps.
+2. Errors: export the rated first looks; trace or operation id on log lines.
 3. Review: a risk-ordered file list; fill the inspector Files tab (or remove it).
 4. Notifications page: filter by kind, mute a kind from a row; the accessibility remainder.
 5. Linear team board and cycle progress; the accessibility remainder.
