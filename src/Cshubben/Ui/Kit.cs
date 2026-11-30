@@ -10,6 +10,25 @@ namespace Cshubben.Ui;
 /// <summary>Small reusable building blocks. Colours always come from theme tokens, never hex.</summary>
 static class Kit
 {
+
+    /// <summary>
+    /// Gives a floating card an opaque background that follows the window's actual theme, so the page behind it cannot show through.
+    /// Theme tokens such as <c>Theme.CardBackground</c> are translucent and a looked-up app resource ignores the window's theme.
+    /// Use it with <c>.Set(Kit.SolidSurface)</c> on any dialog, palette or panel that sits on top of other content.
+    /// </summary>
+    public static void SolidSurface(Microsoft.UI.Xaml.Controls.Border card)
+    {
+        if (card.Tag is "solid-surface") return;
+        card.Tag = "solid-surface";
+
+        void Apply() => card.Background = new Microsoft.UI.Xaml.Media.SolidColorBrush(card.ActualTheme == ElementTheme.Dark
+            ? Windows.UI.Color.FromArgb(255, 44, 44, 44)
+            : Windows.UI.Color.FromArgb(255, 251, 251, 251));
+
+        Apply();
+        card.Loaded += (_, _) => Apply();
+        card.ActualThemeChanged += (_, _) => Apply();
+    }
     public static ThemeRef Fg(Tone tone) => tone switch
     {
         Tone.Danger => Theme.SystemCritical,
