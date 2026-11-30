@@ -160,7 +160,7 @@ public static class Prompts
     // ---- Briefing -------------------------------------------------------------------------------------------
 
     /// <summary>Expects JSON: {headline, summary, items:[{kind: action|watch|info, text, prUrl?}]}. Parse with <see cref="BriefingParser"/>.</summary>
-    public static PromptPair Briefing(HubSnapshot snapshot)
+    public static PromptPair Briefing(HubSnapshot snapshot, IReadOnlyList<string>? signals = null)
     {
         var now = snapshot.At;
         var digest = new StringBuilder();
@@ -173,6 +173,12 @@ public static class Prompts
         {
             snapshot.ReviewInfos.TryGetValue(pr.Id, out var info);
             digest.Append(PrLine(pr, now, true, info)).Append('\n');
+        }
+
+        if (signals is { Count: > 0 })
+        {
+            digest.Append((char)10).Append("Outside pull requests (main branch, deployments, error spikes, Linear), most urgent first:").Append((char)10);
+            foreach (var line in signals.Take(12)) digest.Append(PromptText.OneLine(line, 220)).Append((char)10);
         }
 
         var people = snapshot.Feed.Where(f => !f.IsBot).OrderByDescending(f => f.At).ToList();
@@ -201,6 +207,7 @@ public static class Prompts
             "You are the analysis engine in Cshubben, a hub over a developer's GitHub pull requests. You get a data digest and write a short, factual briefing.",
             "- Priorities: \"action\" = needs the user to act (stale review request, own PR with failing CI, requested changes or unresolved threads, own PR that is approved and ready to merge); " +
             "\"watch\" = worth keeping an eye on (large changes, unusual activity); \"info\" = other things of interest.\n" +
+            "- A red main branch, a failed deployment or an error spike listed under \"Outside pull requests\" is an \"action\" and comes before pull requests; leave prUrl out for it.\n" +
             "- Be concrete and short. Fewer clear items beat many vague ones. At most 7 items, most important first.\n" +
             "- Copy a PR url exactly as it appears in the data, or leave prUrl out.\n" +
             "- Reply with ONLY a JSON object, no markdown and no text around it. Schema: " +
