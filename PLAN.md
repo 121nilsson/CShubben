@@ -3,7 +3,7 @@
 A hub over **GitHub pull requests, Linear issues, error logs and Claude**, plus a place for **notes, ideas and files**.
 Windows desktop, .NET 11 / C# 15, Microsoft.UI.Reactor. Sibling to My-hub (Rust/GPUI), which we ported the best parts of and improve.
 
-Last checked against the code on `main` at `888eb8e` (2026-11-30). Everything under "Built" exists in the code and has tests where it is logic.
+Last checked against the code on `main` at `901edd4` plus the automatic first look branch (2026-11-30). Everything under "Built" exists in the code and has tests where it is logic.
 Nothing here has been proven against a real account unless it says so: see "Not verified".
 
 ## Principles
@@ -92,8 +92,17 @@ Built:
   Tools: `get_log_lines`, `get_file`, `list_files`, `get_diff`, `search_code`; they run with the app's own access so Claude never holds credentials.
   Limits: 12 lookups, 12 000 characters per answer, 60 000 in total; only bound apps and repos; no `..`. The panel lists what Claude looked up.
 
-Not built, in this order: (1) a worktree of the deployed commit for deeper analysis with Read/Grep/Glob and cost caps; (2) automatic triage when an app starts
-to spike (cheap model, structured answer, once per app/error/deploy, a "was it right?" button that builds a set of known answers); (3) trace or operation id on
+- **Automatic first look** (`ErrorTriage.cs` in Core, `ErrorTriageService`, `ErrorTriageCard`; off by default: `ErrorsSettings.AutoTriage`, a switch in the Errors
+  settings card). When `BackgroundWatch` finds a new spike it gathers the same evidence as the page (`ErrorEvidence`, the main error picked by
+  `ErrorTriageSelection`: new, then rising, then busiest ongoing), asks Claude (`ClaudeFeature.ErrorTriage`, default haiku/low, no tools, 90 s) for one JSON object
+  (`headline`, `cause`, `confidence`, `deploy`, `next_step`; `ErrorTriageParser` refuses anything else and drops a commit id that is not hex) and adds the headline to
+  the spike toast. The toast waits at most 60 s for it and at most 2 spikes per check are looked at. Once per application, error and deployment (`ErrorTriageKey`).
+  The answer is kept in `error-triage.json` (`ErrorTriageStore`, newest 300) and shown as a card on the application's Errors detail for 24 h with **Right / Wrong**
+  buttons; those verdicts are the set of known answers (nothing reads them back into prompts yet). Log text is redacted as for the analysis. Demo shows a sample card.
+  Not verified with a real spike: the quality of the answers, the cost, the 60 s toast wait.
+
+Not built, in this order: (1) a worktree of the deployed commit for deeper analysis with Read/Grep/Glob and cost caps; (2) use the rated triages: show the score
+in Settings, feed a few "right" ones back as examples, and a way to export them; (3) trace or operation id on
 `LogEntry` to follow one request across pods; (4) rule-based classes with their own action (e.g. the missing `backend_role` claim: the fix is a PolicyServer
 change, not code); (5) a spike that is already running when the app starts gives no toast; (6) the narrow (640 px) detail view and the issue button have not
 been photographed.
@@ -132,7 +141,7 @@ No real token existed in the sandbox, so none of these have been seen working:
 
 ## Next (suggested order)
 1. Run the "Not verified" list against real accounts and fix what breaks.
-2. Errors: automatic triage with a "was it right?" button, then worktree analysis.
+2. Errors: put the rated first looks to use (score, examples), then worktree analysis.
 3. Review: a full Claude review from the review page where each finding must cite file, line and a quote that the app checks against the diff before it becomes a
    draft comment; fill the inspector Files tab (or remove it); risk-ordered file list.
 4. One prioritized "needs you now" queue across PRs, deploys, spiking apps and Linear, plus a notification history (bell).

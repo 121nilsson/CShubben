@@ -44,6 +44,12 @@ public sealed record ErrorsSettings
     /// <summary>Also read warnings, not only errors.</summary>
     public bool IncludeWarnings { get; init; }
 
+    /// <summary>
+    /// When an application starts to spike, Claude takes a short first look (cheap model) and the toast and the Errors page show it.
+    /// Off by default: every look costs tokens and sends redacted log text to Claude.
+    /// </summary>
+    public bool AutoTriage { get; init; }
+
     /// <summary>Folder that holds the local clones (one sub folder per repository). Empty when not set.</summary>
     public string RepoRoot { get; init; } = "";
 

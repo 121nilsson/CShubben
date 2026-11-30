@@ -20,6 +20,7 @@ static class BackgroundWatch
     public static readonly TimeSpan LinearEvery = TimeSpan.FromMinutes(3);
     public static readonly TimeSpan ErrorsEvery = TimeSpan.FromMinutes(5);
     private const int MaxDriftRepos = 8;
+    private const int MaxTriagePerCheck = 2;
 
     private static int _driftBusy;
     private static int _linearBusy;
@@ -56,7 +57,7 @@ static class BackgroundWatch
                 && Interlocked.CompareExchange(ref _errorsBusy, 1, 0) == 0)
             {
                 _errorsAt = now;
-                _ = Task.Run(() => CheckErrorsAsync(errors.Source, errors.Key, settings));
+                _ = Task.Run(() => CheckErrorsAsync(errors.Source, errors.Key, settings, services));
             }
 
             if ((prefs.LinearAssigned || prefs.LinearOutOfSync) && now - _linearAt >= LinearEvery
@@ -106,7 +107,7 @@ static class BackgroundWatch
     /// Reads the error counts (the same data and cache as the Errors page, so it opens at once) and reports applications that began
     /// to spike. Only a saved sign-in is used, so a background check never opens a browser. The first check is a baseline.
     /// </summary>
-    private static async Task CheckErrorsAsync(IErrorSource source, string key, AppSettings settings)
+    private static async Task CheckErrorsAsync(IErrorSource source, string key, AppSettings settings, AppServices services)
     {
         try
         {
@@ -120,6 +121,7 @@ static class BackgroundWatch
 
             var events = WatchDiff.Errors(_errorsBefore, state);
             _errorsBefore = state;
+            if (events.Count > 0 && settings.Errors.AutoTriage) events = await AddTriageAsync(events, snapshot, source, key, settings, services).ConfigureAwait(false);
             NotificationsHub.OnExtra(events, settings);
         }
         catch (Exception)
@@ -130,6 +132,37 @@ static class BackgroundWatch
         {
             Interlocked.Exchange(ref _errorsBusy, 0);
         }
+    }
+
+    /// <summary>
+    /// Gives each new spike toast Claude's first look, when it is switched on. At most <see cref="MaxTriagePerCheck"/> per check, each given
+    /// <see cref="ErrorTriageService.ToastWait"/>; a spike without an answer is reported as it was. The triage is kept either way, so the
+    /// Errors page shows it even when the toast did not wait for it.
+    /// </summary>
+    private static async Task<IReadOnlyList<Cshubben.Core.Features.Notifications.NotificationEvent>> AddTriageAsync(
+        IReadOnlyList<Cshubben.Core.Features.Notifications.NotificationEvent> events,
+        ErrorsSnapshot snapshot, IErrorSource source, string key, AppSettings settings, AppServices services)
+    {
+        var result = new List<Cshubben.Core.Features.Notifications.NotificationEvent>(events.Count);
+        var done = 0;
+        foreach (var e in events)
+        {
+            var spike = e.Kind == Cshubben.Core.Features.Notifications.NotificationKind.ErrorSpike && done < MaxTriagePerCheck
+                ? snapshot.Apps.FirstOrDefault(a => string.Equals(a.App, e.PrId, StringComparison.OrdinalIgnoreCase))
+                : null;
+            if (spike is null)
+            {
+                result.Add(e);
+                continue;
+            }
+
+            done++;
+            using var wait = new CancellationTokenSource(ErrorTriageService.ToastWait);
+            var triage = await ErrorTriageService.RunAsync(services, settings.Errors, source, key, snapshot, spike, wait.Token).ConfigureAwait(false);
+            result.Add(triage is null ? e : e with { Title = e.Title + "\n" + ErrorTriageText.ToastLine(triage) });
+        }
+
+        return result;
     }
 
     private static async Task CheckLinearAsync(HubSnapshot snapshot, AppSettings settings)

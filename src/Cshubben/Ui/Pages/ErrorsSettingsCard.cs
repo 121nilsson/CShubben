@@ -196,6 +196,8 @@ sealed class ErrorsSettingsCard : Component<PageContext>
             .HAlign(HorizontalAlignment.Stretch));
 
         var warningsRow = Row("Include warnings", ToggleSwitch(errors.IncludeWarnings, v => Save(errors with { IncludeWarnings = v }), "On", "Off", "Include warnings in the error counts"));
+        var triageRow = Row("First look at spikes", ToggleSwitch(errors.AutoTriage, v => Save(errors with { AutoTriage = v }), "On", "Off", "Let Claude take a first look when an application starts to spike"));
+        var triageHelp = Kit.Muted("When an application starts to spike, Claude takes a short first look with a cheap model (haiku, low effort; change it in the Claude settings) and the toast and this page show it. Needs Claude Code and spike notifications. Sends redacted log text; uses tokens.").TextWrapping();
 
         var grafanaSource = errors.Source == ErrorsSettings.SourceGrafana;
         var canTest = grafanaSource ? errors.GrafanaUrl.Length > 0 && hasToken : ErrorsServices.IsConfigured(errors) && signedIn && !azureChanged;
@@ -217,7 +219,7 @@ sealed class ErrorsSettingsCard : Component<PageContext>
 
         var connectionRows = new Element[] { sourceRow }
             .Concat(grafanaSource ? grafanaRows : azureRows)
-            .Concat(new Element[] { warningsRow, testRow })
+            .Concat(new Element[] { warningsRow, triageRow, triageHelp, testRow })
             .ToArray();
 
         // ---- Applications -> repositories ----
