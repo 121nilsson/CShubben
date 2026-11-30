@@ -57,6 +57,11 @@ sealed partial class ReviewWorkspace : Component<ReviewBundle>
             }
         }, state.Session.Pending, state.Session.Summary);
 
+        UseEffect(() =>
+        {
+            if (AppOptions.OpenFindings) StartFindings();
+        }, "findings-once");
+
         S = state;
         Scrolled = scrolled;
         FilterSeen = filterSeen;
@@ -115,6 +120,7 @@ sealed partial class ReviewWorkspace : Component<ReviewBundle>
         var layers = new List<Element> { page.Grid(row: 0, column: 0) };
         if (state.SubmitOpen) layers.Add(BuildSubmitDialog().Grid(row: 0, column: 0));
         else if (state.Ask is not null) layers.Add(BuildAskPanel(state.Ask).Grid(row: 0, column: 0));
+        else if (state.Findings is { Hidden: false } findings) layers.Add(BuildFindingsPanel(findings).Grid(row: 0, column: 0));
         else if (state.HelpOpen) layers.Add(HelpOverlay.Build(() => Update(s => s with { HelpOpen = false })).Grid(row: 0, column: 0));
         var root = Grid(columns: [GridSize.Star()], rows: [GridSize.Star()], layers.ToArray());
 

@@ -9,6 +9,25 @@ sealed record AskState(string Path, CodeSelection Selection, string Question, bo
 sealed record ComposerState(string Path, int Line, DiffSide Side, int? StartLine, string Initial, string? EditPendingId = null);
 
 /// <summary>An open "apply suggestion" preview under one comment.</summary>
+/// <summary>The Claude review of the pull request: while it runs, what it found and how it was checked, and which findings the user has dealt with.</summary>
+sealed record FindingsState
+{
+    public bool Running { get; init; }
+
+    public bool Hidden { get; init; }
+
+    public FindingsResult? Result { get; init; }
+
+    public string Error { get; init; } = string.Empty;
+
+    public string Meta { get; init; } = string.Empty;
+
+    /// <summary>Says what Claude did not see (lock files, generated code, a cut diff).</summary>
+    public string Note { get; init; } = string.Empty;
+
+    public IReadOnlyList<string> Handled { get; init; } = Array.Empty<string>();
+}
+
 sealed record SuggestionState(string ThreadId, string CommentId, SuggestionRequest Request, SuggestionPlan Plan);
 
 /// <summary>
@@ -68,6 +87,8 @@ sealed record ReviewUiState
     /// <summary>The open "ask Claude about these lines" panel.</summary>
     public AskState? Ask { get; init; }
 
+    public FindingsState? Findings { get; init; }
+
     public string FindQuery { get; init; } = string.Empty;
 
     /// <summary>Index of the current match, -1 before the first jump.</summary>
@@ -105,5 +126,5 @@ sealed record ReviewUiState
 
     /// <summary>True while a text box has focus or a dialog is open: single-key shortcuts must stay quiet then.</summary>
     public bool Typing =>
-        Composer is not null || ReplyThreadId is not null || EditCommentId is not null || SubmitOpen || HelpOpen || FilterFocused || FindFocused || Ask is not null;
+        Composer is not null || ReplyThreadId is not null || EditCommentId is not null || SubmitOpen || HelpOpen || FilterFocused || FindFocused || Ask is not null || Findings is { Hidden: false };
 }

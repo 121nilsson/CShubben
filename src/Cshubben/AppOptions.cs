@@ -25,6 +25,9 @@ public static class AppOptions
     /// <summary>Set by <c>--file part-of-path</c>: the review page opens on the first changed file whose path contains it.</summary>
     public static string? StartFile { get; private set; }
 
+    /// <summary>Set by <c>--findings</c>: the review page starts the Claude review at once (screenshots).</summary>
+    public static bool OpenFindings { get; private set; }
+
     /// <summary>Set by <c>--repos</c>: the Settings page shows the repository list first (screenshots).</summary>
     public static bool ReposFirst { get; private set; }
 
@@ -73,6 +76,9 @@ public static class AppOptions
                     break;
                 case "--file" when next is not null:
                     StartFile = next;
+                    break;
+                case "--findings":
+                    OpenFindings = true;
                     break;
                 case "--repos":
                     ReposFirst = true;

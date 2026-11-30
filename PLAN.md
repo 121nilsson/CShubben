@@ -3,7 +3,7 @@
 A hub over **GitHub pull requests, Linear issues, error logs and Claude**, plus a place for **notes, ideas and files**.
 Windows desktop, .NET 11 / C# 15, Microsoft.UI.Reactor. Sibling to My-hub (Rust/GPUI), which we ported the best parts of and improve.
 
-Last checked against the code on `main` at `901edd4` plus the automatic first look branch (2026-11-30). Everything under "Built" exists in the code and has tests where it is logic.
+Last checked against the code on `main` at `01125af` plus the Claude review branch (2026-11-30). Everything under "Built" exists in the code and has tests where it is logic.
 Nothing here has been proven against a real account unless it says so: see "Not verified".
 
 ## Principles
@@ -44,8 +44,17 @@ Built: file tree with counts, filter and per-file **Viewed** (synced to GitHub),
 reply / resolve / unresolve / edit / delete, pending (batched) review comments with one **submit dialog** (Approve / Request changes / Comment), comment drafts
 persisted locally, suggested changes with preview and apply (dry run unless writes are allowed), keymap (j/k, n/p, ]/[, s, v, c, a, r, /, `?` help), Ctrl+F search,
 size and review-time estimate, and **marking lines (`m`) and asking Claude (`a`)** about only those lines.
-Not built: markdown preview and @mentions in the composer, a risk-ordered file list, a full Claude review from this page (the PR inspector still has
-"Draft review", `ClaudeFeature.Review`), a single always-visible "next unresolved thread / unviewed file" button (`NextUnviewedFile` exists in `ReviewSession`).
+**Claude review with checked findings** (`ReviewFindings.cs` in Core, `ReviewWorkspace.Findings.cs`; header button "✦ Claude review", `--findings` for screenshots):
+Claude gets the title, description and the diff with a number on every line (`R12:` new file, `L9:` old file; lock, generated, binary and over-size files are named
+but not sent) and answers with one JSON object (`summary`, up to 12 `findings` with path, line, side, severity, title, body and a `quote`). `FindingVerifier` then
+checks each finding against the diff: the quote must be on the line it names, on that side; a line number that is a little off is moved to the line that has the
+quote (the nearest when several do and one is clearly nearest); a quote that is nowhere in the file, a file that is not in the diff or a quote under 4 characters
+drops the finding, and the panel lists what was dropped and why. Each surviving finding has **Add as comment** (a draft in the pending review, editable, posted only
+on submit), **Go to line** and **Dismiss**. Uses `ClaudeFeature.Review` for model and effort; no tools. Not verified with a real review: answer quality, cost,
+how often the quote check drops a good finding.
+Not built: markdown preview and @mentions in the composer, a risk-ordered file list, the PR context and lookup tools (`PrContext`, `PrTools`) in this review (the
+inspector's "Ask Claude" and "Draft review" have them), a key for the Claude review, a single always-visible "next unresolved thread / unviewed file" button
+(`NextUnviewedFile` exists in `ReviewSession`).
 Every view should keep "Open on GitHub" one click away.
 
 ## Integrations (all wired to the UI)
@@ -142,7 +151,7 @@ No real token existed in the sandbox, so none of these have been seen working:
 ## Next (suggested order)
 1. Run the "Not verified" list against real accounts and fix what breaks.
 2. Errors: put the rated first looks to use (score, examples), then worktree analysis.
-3. Review: a full Claude review from the review page where each finding must cite file, line and a quote that the app checks against the diff before it becomes a
-   draft comment; fill the inspector Files tab (or remove it); risk-ordered file list.
+3. Review: give the Claude review the PR context and lookup tools, a risk-ordered file list, and a "was it useful?" verdict on findings (like the Errors first look);
+   fill the inspector Files tab (or remove it).
 4. One prioritized "needs you now" queue across PRs, deploys, spiking apps and Linear, plus a notification history (bell).
 5. Linear team board and cycle progress; the accessibility remainder.

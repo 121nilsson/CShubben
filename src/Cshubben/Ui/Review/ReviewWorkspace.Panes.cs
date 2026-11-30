@@ -23,6 +23,7 @@ sealed partial class ReviewWorkspace
         var conversationCount = Progress.UnresolvedThreads + Progress.PendingComments;
 
         var primary = Button(step.Label, DoNextStep).AccentButton().AutomationName(step.Label + ". " + step.Reason);
+        var claudeReview = Button("✦ Claude review", OpenFindings).SubtleButton().AutomationName("Review this pull request with Claude").ToolTip("Claude reads the diff and points at lines; you choose what becomes a comment");
         var help = Button("?", () => Update(s => s with { HelpOpen = true })).SubtleButton().AutomationName("Keyboard shortcuts").ToolTip("Keyboard shortcuts (?)");
 
         // Narrow windows show the full header on the file list only; inside the diff a one-line header is enough.
@@ -44,6 +45,7 @@ sealed partial class ReviewWorkspace
             ReviewKit.OpenOnGitHub(Target.Url),
             ThreeColumns ? Empty() : Button("Conversation" + (conversationCount > 0 ? " (" + conversationCount + ")" : ""),
                     () => Update(s => s with { Screen = s.Screen == 2 ? 1 : 2 })).SubtleButton().AutomationName("Show conversation"),
+            claudeReview,
             help,
             primary) with { ColumnGap = 8, RowGap = 4, Wrap = FlexWrap.Wrap, AlignItems = FlexAlign.Center };
 

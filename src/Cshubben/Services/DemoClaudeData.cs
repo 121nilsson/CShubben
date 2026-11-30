@@ -30,6 +30,27 @@ public sealed class DemoClaudeData : IClaudeAssistant
                    "## Likely cause\nIn the real app Claude reads the log line and the code that was deployed.\n\n" +
                    "## Already fixed?\nUnknown in demo mode.\n\n## Suggested fix\n-\n\n## What to check\n- Nothing was sent to Claude in demo mode.";
         }
+        else if (request.SystemPrompt.Contains("You review one pull request", StringComparison.Ordinal))
+        {
+            // Quotes are real lines of the demo diff, so they pass the check; the line numbers are rough on purpose (the check moves them),
+            // and the last point quotes something that is not in the diff, so the screenshot shows what a dropped finding looks like.
+            const string Path = "src/Payments/PaymentsController.cs";
+            string One(int line, string severity, string title, string body, string quote) =>
+                "{\"path\": " + Json(Path) + ", \"line\": " + line + ", \"side\": \"right\", \"severity\": " + Json(severity)
+                + ", \"title\": " + Json(title) + ", \"body\": " + Json(body) + ", \"quote\": " + Json(quote) + "}";
+            text = "{\"summary\": \"Adds idempotency keys to charges and refunds, backed by Redis. The main risk is the gap between charging and saving the response.\", \"findings\": ["
+                + One(52, "bug", "A charge can be repeated if saving the response fails",
+                    "The charge is made before the response is stored. If SaveAsync throws (Redis down), the client gets an error and its retry charges again, which is what the key was meant to prevent.",
+                    "await _idempotency.SaveAsync(scope, new StoredResponse(StatusCodes.Status200OK, receipt), TimeSpan.FromHours(24), ct);") + ","
+                + One(60, "risk", "A refund without a key gets a fresh key each time",
+                    "When the header is missing the scope uses a new Guid, so two identical refund calls are never treated as the same one. Charge returns 400 for a missing key; refund should too.",
+                    "idempotencyKey ?? Guid.NewGuid().ToString(\"N\")") + ","
+                + One(40, "suggestion", "The key is not tied to the request body",
+                    "The same key with a different amount returns the first response. Store a hash of the request and answer 422 when it differs.",
+                    "var scope = $\"charge:{request.CustomerId}:{idempotencyKey}\";") + ","
+                + One(45, "bug", "Lock is never released", "The lock is held for the full request.", "await _lock.ReleaseAsync(scope);")
+                + "]}";
+        }
         else if (user.Contains("Draft a Linear issue", StringComparison.Ordinal))
         {
             text = "{\"title\": " + Json(Shorten(title, 80)) + ", \"description\": " +
