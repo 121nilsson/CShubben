@@ -33,6 +33,25 @@ public sealed record ClaudeToolAccess(string ServerName, string Url, string Toke
         }.ToJsonString();
 }
 
+/// <summary>
+/// Read-only access to a folder of source code (a worktree of the commit that was deployed). Claude Code gets only the built-in
+/// Read, Grep and Glob tools, runs in that folder, may not ask for anything else (permission mode dontAsk: whatever is not allowed is
+/// refused), and is stopped after <see cref="MaxTurns"/> turns or <see cref="MaxBudgetUsd"/> dollars. No shell, no edits, no web.
+/// </summary>
+public sealed record ClaudeCodeAccess(string Directory, int MaxTurns = ClaudeCodeAccess.DefaultMaxTurns, double MaxBudgetUsd = ClaudeCodeAccess.DefaultBudgetUsd)
+{
+    public const int DefaultMaxTurns = 25;
+    public const double DefaultBudgetUsd = 1.0;
+
+    public static readonly IReadOnlyList<string> Tools = new[] { "Read", "Grep", "Glob" };
+
+    /// <summary>
+    /// The permission rules that allow those tools. "(/**)" limits each to the working directory: a bare "Read" would also read any file the user can
+    /// (checked: with it Claude read C:/Windows/win.ini; with these rules it is refused in dontAsk mode, for Read, Grep and Glob alike).
+    /// </summary>
+    public static readonly IReadOnlyList<string> AllowRules = new[] { "Read(/**)", "Grep(/**)", "Glob(/**)" };
+}
+
 public sealed record ClaudeRequest(string SystemPrompt, string UserPrompt)
 {
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(240);
@@ -56,6 +75,9 @@ public sealed record ClaudeRequest(string SystemPrompt, string UserPrompt)
 
     /// <summary>A local tool server Claude may call during this request (null: no tools, the default).</summary>
     public ClaudeToolAccess? Tools { get; init; }
+
+    /// <summary>A folder of source code Claude may read with Read, Grep and Glob during this request (null: none, the default).</summary>
+    public ClaudeCodeAccess? Code { get; init; }
 
     public static ClaudeRequest From(PromptPair prompt) => new(prompt.SystemPrompt, prompt.UserPrompt);
 }
@@ -292,14 +314,14 @@ public sealed class ClaudeRunner
     }
 
     /// <summary>The command-line arguments (without the prompt, which goes on stdin).</summary>
-    public static List<string> BuildArguments(string systemPrompt, string model, string? effort, ClaudeToolAccess? tools = null)
+    public static List<string> BuildArguments(string systemPrompt, string model, string? effort, ClaudeToolAccess? tools = null, ClaudeCodeAccess? code = null)
     {
         var args = new List<string>
         {
             "-p",
             "--output-format", "json",
             "--model", model,
-            "--tools", "",
+            "--tools", code is null ? "" : string.Join(",", ClaudeCodeAccess.Tools),
             "--no-session-persistence",
             "--disable-slash-commands",
             "--strict-mcp-config",
@@ -315,10 +337,24 @@ public sealed class ClaudeRunner
         {
             args.Add("--mcp-config");
             args.Add(tools.McpConfigJson());
+        }
+
+        if (tools is not null || code is not null)
+        {
+            // Only what is named here may run: dontAsk refuses everything else instead of asking nobody.
+            var allowed = (tools?.AllowedTools ?? Array.Empty<string>()).Concat(code is null ? Array.Empty<string>() : ClaudeCodeAccess.AllowRules);
             args.Add("--allowedTools");
-            args.Add(string.Join(",", tools.AllowedTools));
+            args.Add(string.Join(",", allowed));
             args.Add("--max-turns");
-            args.Add(tools.MaxTurns.ToString(System.Globalization.CultureInfo.InvariantCulture));
+            args.Add(Math.Max(tools?.MaxTurns ?? 0, code?.MaxTurns ?? 0).ToString(System.Globalization.CultureInfo.InvariantCulture));
+        }
+
+        if (code is not null)
+        {
+            args.Add("--permission-mode");
+            args.Add("dontAsk");
+            args.Add("--max-budget-usd");
+            args.Add(code.MaxBudgetUsd.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
         }
 
         return args;
@@ -344,11 +380,11 @@ public sealed class ClaudeRunner
             env = new Dictionary<string, string> { [ClaudeAuth.TokenEnvVar] = token };
         }
 
-        var args = BuildArguments(request.SystemPrompt, model, ClaudeOptions.ResolveEffort(request.Effort), request.Tools);
+        var args = BuildArguments(request.SystemPrompt, model, ClaudeOptions.ResolveEffort(request.Effort), request.Tools, request.Code);
         // A neutral directory so no project's CLAUDE.md or settings are picked up.
         var process = new ProcessRequest(exe, args, request.UserPrompt, env, request.Timeout)
         {
-            WorkingDirectory = Path.GetTempPath(),
+            WorkingDirectory = request.Code?.Directory ?? Path.GetTempPath(),
         };
 
         var stopwatch = Stopwatch.StartNew();

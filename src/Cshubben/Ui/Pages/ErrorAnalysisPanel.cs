@@ -66,7 +66,11 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
             }
         }
 
-        async Task Run()
+        // The deeper analysis needs a local clone of the bound repository (Settings: local clones folder) to check the deployed commit out of.
+        var boundRepo = RepoBindings.RepoForNamespace(errors, group.Method) ?? RepoBindings.RepoFor(errors, app.App);
+        var deepAvailable = !claude.IsDemo && boundRepo is not null && CodeCheckout.Available(errors, boundRepo);
+
+        async Task Run(bool deep)
         {
             setRunning(true);
             setError("");
@@ -136,6 +140,34 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                     }
                 }
 
+                // Deeper analysis: the deployed commit in a temporary worktree that Claude may read (Read, Grep, Glob; nothing else).
+                CodeCheckout? checkout = null;
+                if (deep)
+                {
+                    try
+                    {
+                        if (repo is null) throw new CodeCheckoutException("No repository is bound to this application, so there is no code to check out.");
+                        checkout = await CodeCheckout.OpenAsync(errors, repo, context?.Deployed?.Sha, setStage, CancellationToken.None);
+                        request = request with
+                        {
+                            SystemPrompt = request.SystemPrompt + "\n\n" + CodeWorktree.PromptRules(repo, checkout.Sha, ClaudeCodeAccess.DefaultMaxTurns),
+                            Code = new ClaudeCodeAccess(checkout.Folder),
+                            Timeout = ClaudeRequest.ReviewTimeout,
+                        };
+                        basis += " Claude could also read the code of " + repo + " at " + checkout.Sha[..7] + " (Read, Grep and Glob in a temporary checkout; at most "
+                            + ClaudeCodeAccess.DefaultMaxTurns + " steps and $" + ClaudeCodeAccess.DefaultBudgetUsd.ToString("0.00", CultureInfo.InvariantCulture) + ").";
+                        setStage("Claude is reading the code and analysing the error…");
+                    }
+                    catch (CodeCheckoutException ex)
+                    {
+                        host?.Dispose();
+                        setError(ex.Message);
+                        setRunning(false);
+                        setTick(tick + 1);
+                        return;
+                    }
+                }
+
                 ClaudeResult result;
                 try
                 {
@@ -145,6 +177,7 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                 {
                     connections = host?.Connections ?? 0;
                     host?.Dispose();
+                    checkout?.Dispose();
                 }
 
                 if (!result.Success)
@@ -167,9 +200,14 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                 "Install Claude Code and sign in (claude auth login) to analyse errors here.", Tone.Warning);
         }
 
-        var button = Button(running ? "Working…" : cached is null ? "✦ Ask Claude to analyse" : "Analyse again", () => _ = Run())
-            .AccentButton().IsEnabled(!running).HAlign(HorizontalAlignment.Left)
-            .AutomationName("Ask Claude to analyse this error");
+        var button = FlexRow(
+            Button(running ? "Working…" : cached is null ? "✦ Ask Claude to analyse" : "Analyse again", () => _ = Run(false))
+                .AccentButton().IsEnabled(!running).AutomationName("Ask Claude to analyse this error"),
+            deepAvailable
+                ? Button("Analyse with code", () => _ = Run(true)).IsEnabled(!running)
+                    .ToolTip("Checks the deployed commit out in a temporary folder and lets Claude read it (read only). Slower and costs more.")
+                    .AutomationName("Analyse this error with Claude reading the deployed code")
+                : null) with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 4 };
 
         Element? body = null;
         if (running)
