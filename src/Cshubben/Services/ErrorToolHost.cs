@@ -1,0 +1,191 @@
+using System.Net;
+using System.Net.Sockets;
+using System.Security.Cryptography;
+using System.Text;
+using Cshubben.Core.Features.Claude;
+using Cshubben.Core.Features.Errors;
+
+namespace Cshubben.Services;
+
+/// <summary>
+/// A small MCP server on 127.0.0.1 that lives for one analysis. Claude Code connects to it with a random bearer token, so the
+/// lookups run in this app: they use the app's own log and GitHub access and every answer is redacted and cut by
+/// <see cref="ErrorToolSet"/> before Claude sees it. Claude never gets the Grafana, Azure or GitHub credentials.
+/// </summary>
+sealed class ErrorToolHost : IDisposable
+{
+    private const int MaxBodyBytes = 256 * 1024;
+    private readonly HttpListener _listener = new();
+    private readonly CancellationTokenSource _stop = new();
+    private readonly ErrorToolSet _tools;
+    private readonly byte[] _expected;
+    private readonly string _host;
+
+    private ErrorToolHost(ErrorToolSet tools, int port, string token)
+    {
+        _tools = tools;
+        _expected = Encoding.UTF8.GetBytes("Bearer " + token);
+        _host = "127.0.0.1:" + port.ToString(System.Globalization.CultureInfo.InvariantCulture);
+        _listener.Prefixes.Add("http://" + _host + "/mcp/");
+        Token = token;
+        Port = port;
+    }
+
+    public string Token { get; }
+
+    public int Port { get; }
+
+    /// <summary>What to hand to <see cref="ClaudeRequest.Tools"/>.</summary>
+    public ClaudeToolAccess Access =>
+        new(ErrorToolSet.ServerName, "http://" + _host + "/mcp/", Token, ErrorToolSet.QualifiedNames, ErrorToolSet.MaxCalls + 3);
+
+    /// <summary>Starts the server on a free port. Null when it could not listen (then the analysis runs without tools).</summary>
+    public static ErrorToolHost? TryStart(ErrorToolSet tools)
+    {
+        for (var attempt = 0; attempt < 5; attempt++)
+        {
+            var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
+            var host = new ErrorToolHost(tools, FreePort(), token);
+            try
+            {
+                host._listener.Start();
+            }
+            catch (HttpListenerException)
+            {
+                host.Dispose();
+                continue;
+            }
+
+            _ = Task.Run(host.LoopAsync);
+            return host;
+        }
+
+        return null;
+    }
+
+    private static int FreePort()
+    {
+        var probe = new TcpListener(IPAddress.Loopback, 0);
+        probe.Start();
+        try
+        {
+            return ((IPEndPoint)probe.LocalEndpoint).Port;
+        }
+        finally
+        {
+            probe.Stop();
+        }
+    }
+
+    private async Task LoopAsync()
+    {
+        while (!_stop.IsCancellationRequested && _listener.IsListening)
+        {
+            HttpListenerContext context;
+            try
+            {
+                context = await _listener.GetContextAsync().ConfigureAwait(false);
+            }
+            catch (Exception ex) when (ex is HttpListenerException or ObjectDisposedException or InvalidOperationException)
+            {
+                return;
+            }
+
+            _ = Task.Run(() => HandleAsync(context));
+        }
+    }
+
+    private async Task HandleAsync(HttpListenerContext context)
+    {
+        var response = context.Response;
+        try
+        {
+            var request = context.Request;
+
+            // Only this app's own Claude process may call: the right token, and the loopback Host (no DNS rebinding from a web page).
+            var given = Encoding.UTF8.GetBytes(request.Headers["Authorization"] ?? "");
+            if (!string.Equals(request.Headers["Host"], _host, StringComparison.OrdinalIgnoreCase)
+                || given.Length != _expected.Length
+                || !CryptographicOperations.FixedTimeEquals(given, _expected))
+            {
+                response.StatusCode = 401;
+                return;
+            }
+
+            if (request.HttpMethod != "POST")
+            {
+                response.StatusCode = 405;
+                response.AddHeader("Allow", "POST");
+                return;
+            }
+
+            if (request.ContentLength64 > MaxBodyBytes)
+            {
+                response.StatusCode = 413;
+                return;
+            }
+
+            string body;
+            using (var reader = new StreamReader(request.InputStream, Encoding.UTF8))
+            {
+                body = await reader.ReadToEndAsync(_stop.Token).ConfigureAwait(false);
+            }
+
+            if (body.Length > MaxBodyBytes)
+            {
+                response.StatusCode = 413;
+                return;
+            }
+
+            var answer = await ErrorToolProtocol.HandleAsync(body, _tools, _stop.Token).ConfigureAwait(false);
+            if (answer is null)
+            {
+                response.StatusCode = 202;
+                return;
+            }
+
+            var bytes = Encoding.UTF8.GetBytes(answer);
+            response.StatusCode = 200;
+            response.ContentType = "application/json";
+            response.ContentLength64 = bytes.Length;
+            await response.OutputStream.WriteAsync(bytes, _stop.Token).ConfigureAwait(false);
+        }
+        catch (Exception ex) when (ex is not OutOfMemoryException)
+        {
+            try
+            {
+                response.StatusCode = 500;
+            }
+            catch (Exception inner) when (inner is ObjectDisposedException or InvalidOperationException)
+            {
+                // The response was already sent or closed.
+            }
+        }
+        finally
+        {
+            try
+            {
+                response.Close();
+            }
+            catch (Exception ex) when (ex is ObjectDisposedException or HttpListenerException)
+            {
+                // The client is gone.
+            }
+        }
+    }
+
+    public void Dispose()
+    {
+        _stop.Cancel();
+        try
+        {
+            _listener.Close();
+        }
+        catch (ObjectDisposedException)
+        {
+            // Already closed.
+        }
+
+        _stop.Dispose();
+    }
+}

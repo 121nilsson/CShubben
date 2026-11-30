@@ -11,6 +11,28 @@ public enum ClaudeErrorKind { None, NotInstalled, AuthFailed, Timeout, Failed }
 /// <summary>A system prompt and the user prompt (sent on stdin) built by <see cref="Prompts"/>.</summary>
 public sealed record PromptPair(string SystemPrompt, string UserPrompt);
 
+/// <summary>
+/// A loopback MCP server run by the app. <see cref="Token"/> is random for each analysis and only valid while the server runs.
+/// Claude Code gets only this server (--strict-mcp-config), only its tools, and at most <see cref="MaxTurns"/> turns.
+/// </summary>
+public sealed record ClaudeToolAccess(string ServerName, string Url, string Token, IReadOnlyList<string> AllowedTools, int MaxTurns)
+{
+    /// <summary>The JSON for --mcp-config.</summary>
+    public string McpConfigJson() =>
+        new System.Text.Json.Nodes.JsonObject
+        {
+            ["mcpServers"] = new System.Text.Json.Nodes.JsonObject
+            {
+                [ServerName] = new System.Text.Json.Nodes.JsonObject
+                {
+                    ["type"] = "http",
+                    ["url"] = Url,
+                    ["headers"] = new System.Text.Json.Nodes.JsonObject { ["Authorization"] = "Bearer " + Token },
+                },
+            },
+        }.ToJsonString();
+}
+
 public sealed record ClaudeRequest(string SystemPrompt, string UserPrompt)
 {
     public static readonly TimeSpan DefaultTimeout = TimeSpan.FromSeconds(240);
@@ -31,6 +53,9 @@ public sealed record ClaudeRequest(string SystemPrompt, string UserPrompt)
 
     /// <summary>When true (default) every link that is not https://github.com/ is removed from the answer.</summary>
     public bool KeepOnlyGitHubLinks { get; init; } = true;
+
+    /// <summary>A local tool server Claude may call during this request (null: no tools, the default).</summary>
+    public ClaudeToolAccess? Tools { get; init; }
 
     public static ClaudeRequest From(PromptPair prompt) => new(prompt.SystemPrompt, prompt.UserPrompt);
 }
@@ -267,7 +292,7 @@ public sealed class ClaudeRunner
     }
 
     /// <summary>The command-line arguments (without the prompt, which goes on stdin).</summary>
-    public static List<string> BuildArguments(string systemPrompt, string model, string? effort)
+    public static List<string> BuildArguments(string systemPrompt, string model, string? effort, ClaudeToolAccess? tools = null)
     {
         var args = new List<string>
         {
@@ -284,6 +309,16 @@ public sealed class ClaudeRunner
         {
             args.Add("--effort");
             args.Add(effort);
+        }
+
+        if (tools is not null)
+        {
+            args.Add("--mcp-config");
+            args.Add(tools.McpConfigJson());
+            args.Add("--allowedTools");
+            args.Add(string.Join(",", tools.AllowedTools));
+            args.Add("--max-turns");
+            args.Add(tools.MaxTurns.ToString(System.Globalization.CultureInfo.InvariantCulture));
         }
 
         return args;
@@ -309,7 +344,7 @@ public sealed class ClaudeRunner
             env = new Dictionary<string, string> { [ClaudeAuth.TokenEnvVar] = token };
         }
 
-        var args = BuildArguments(request.SystemPrompt, model, ClaudeOptions.ResolveEffort(request.Effort));
+        var args = BuildArguments(request.SystemPrompt, model, ClaudeOptions.ResolveEffort(request.Effort), request.Tools);
         // A neutral directory so no project's CLAUDE.md or settings are picked up.
         var process = new ProcessRequest(exe, args, request.UserPrompt, env, request.Timeout)
         {

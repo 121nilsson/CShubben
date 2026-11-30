@@ -17,7 +17,7 @@ namespace Cshubben.Ui.Pages;
 sealed record ErrorAnalysisProps(AppServices Services, ErrorsSettings Errors, AppSpike App, ErrorGroup Group, ErrorEvidence? Evidence = null);
 
 /// <summary>An analysis kept for the session, with what it was based on.</summary>
-sealed record ErrorAnalysisCache(ClaudeResult Result, string Basis, DateTimeOffset At, int Redactions = 0);
+sealed record ErrorAnalysisCache(ClaudeResult Result, string Basis, DateTimeOffset At, int Redactions = 0, string? Lookups = null);
 
 /// <summary>
 /// "Ask Claude" for one error. Never runs on its own. On the button it reads the code from GitHub (the commit that was deployed,
@@ -89,13 +89,45 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
 
                 setStage("Claude is analysing the error…");
                 var prompt = ErrorPrompts.Analyze(app.App, group, context, DateTimeOffset.UtcNow, evidence);
-                var result = await claude.RunAsync(
-                    new ClaudeRequest(prompt.SystemPrompt, prompt.UserPrompt) { Feature = ClaudeFeature.ErrorAnalysis }, CancellationToken.None);
+                // Lookup tools: a loopback server of this app, so every answer is redacted and cut before Claude sees it.
+                ErrorToolSet? tools = null;
+                ErrorToolHost? host = null;
+                var request = new ClaudeRequest(prompt.SystemPrompt, prompt.UserPrompt) { Feature = ClaudeFeature.ErrorAnalysis };
+                if (!claude.IsDemo && ErrorsServices.SourceFor(services, errors) is { } resolved && group.Samples is { Count: > 0 } found)
+                {
+                    var repos = errors.Bindings.Select(b => b.Repo).Concat(errors.Namespaces.Select(n => n.Repo))
+                        .Where(r => !string.IsNullOrEmpty(r)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+                    var backend = new ErrorToolBackend(
+                        resolved.Source, services.GitHub?.Rest, app.App, errors.Bindings.Select(b => b.App).ToList(), found[0].At,
+                        repo, repos, context?.Deployed?.Sha, context?.DefaultBranch ?? "main");
+                    tools = new ErrorToolSet(backend);
+                    host = ErrorToolHost.TryStart(tools);
+                    if (host is not null)
+                    {
+                        prompt = ErrorPrompts.WithTools(prompt);
+                        request = new ClaudeRequest(prompt.SystemPrompt, prompt.UserPrompt)
+                        {
+                            Feature = ClaudeFeature.ErrorAnalysis,
+                            Tools = host.Access,
+                            Timeout = ClaudeRequest.ReviewTimeout,
+                        };
+                    }
+                }
+
+                ClaudeResult result;
+                try
+                {
+                    result = await claude.RunAsync(request, CancellationToken.None);
+                }
+                finally
+                {
+                    host?.Dispose();
+                }
 
                 if (!result.Success)
                     setError(result.Error == ClaudeErrorKind.AuthFailed ? ClaudeAuth.Hint : (result.ErrorMessage ?? "Claude could not analyse the error."));
                 else
-                    Cache[key] = new ErrorAnalysisCache(result, basis, DateTimeOffset.UtcNow, prompt.Redactions);
+                    Cache[key] = new ErrorAnalysisCache(result, basis, DateTimeOffset.UtcNow, prompt.Redactions, tools is null ? null : ErrorToolSet.Describe(tools.Calls));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -132,6 +164,7 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
             body = VStack(8,
                 Border(Kit.Md(c.Result.Text)).Padding(12).CornerRadius(6).Background(Theme.SubtleFill),
                 Kit.Muted("Based on: " + c.Basis).TextWrapping(),
+                c.Lookups is { } lookups ? Kit.Muted(lookups).TextWrapping() : null,
                 c.Redactions > 0
                     ? Kit.Muted(c.Redactions + (c.Redactions == 1 ? " sensitive value was" : " sensitive values were") + " hidden before the log text was sent to Claude.").TextWrapping()
                     : null,
