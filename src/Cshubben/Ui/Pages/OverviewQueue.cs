@@ -46,6 +46,9 @@ static class OverviewQueue
                     if (item.App is not null) ErrorsFocus.Request(item.App);
                     go?.Invoke(Page.Errors);
                     break;
+                case NeedKind.ReviewBacklog:
+                    go?.Invoke(Page.Reviews);
+                    break;
                 case NeedKind.LinearSync:
                     go?.Invoke(Page.Linear);
                     break;

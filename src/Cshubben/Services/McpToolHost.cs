@@ -45,24 +45,36 @@ sealed class McpToolHost : IDisposable
     public ClaudeToolAccess Access =>
         new(_serverName, "http://" + _host + "/mcp/", Token, _allowed, _maxTurns);
 
-    /// <summary>Starts the server on a free port. Null when it could not listen (then the analysis runs without tools).</summary>
-    public static McpToolHost? TryStart(IMcpToolSet tools, string serverName, IReadOnlyList<string> allowed, int maxTurns)
+    /// <summary>How many requests with the right token arrived. Zero after a run means Claude Code never connected to the server.</summary>
+    public int Connections => Volatile.Read(ref _connections);
+
+    private int _connections;
+
+    /// <summary>
+    /// Starts the server on a free port. Null when it could not listen (then the analysis runs without tools);
+    /// <paramref name="failure"/> then says why, in words for the panel.
+    /// </summary>
+    public static McpToolHost? TryStart(IMcpToolSet tools, string serverName, IReadOnlyList<string> allowed, int maxTurns, out string? failure)
     {
+        failure = null;
         for (var attempt = 0; attempt < 5; attempt++)
         {
             var token = Convert.ToHexString(RandomNumberGenerator.GetBytes(24)).ToLowerInvariant();
-            var host = new McpToolHost(tools, serverName, allowed, maxTurns, FreePort(), token);
+            McpToolHost? host = null;
             try
             {
+                host = new McpToolHost(tools, serverName, allowed, maxTurns, FreePort(), token);
                 host._listener.Start();
             }
-            catch (HttpListenerException)
+            catch (Exception ex) when (ex is HttpListenerException or SocketException or InvalidOperationException)
             {
-                host.Dispose();
+                host?.Dispose();
+                failure = "the app could not listen on 127.0.0.1 (" + ex.Message.TrimEnd('.') + ").";
                 continue;
             }
 
             _ = Task.Run(host.LoopAsync);
+            failure = null;
             return host;
         }
 
@@ -118,6 +130,7 @@ sealed class McpToolHost : IDisposable
                 return;
             }
 
+            Interlocked.Increment(ref _connections);
             if (request.HttpMethod != "POST")
             {
                 response.StatusCode = 405;

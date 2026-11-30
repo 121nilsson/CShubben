@@ -1,3 +1,4 @@
+using Cshubben.Core.Shared;
 using System.Globalization;
 using Cshubben.Core.Features.Claude;
 using Cshubben.Core.Features.Errors;
@@ -111,6 +112,8 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                 // Lookup tools: a loopback server of this app, so every answer is redacted and cut before Claude sees it.
                 ErrorToolSet? tools = null;
                 McpToolHost? host = null;
+                string? startFailure = null;
+                var connections = 0;
                 var request = new ClaudeRequest(prompt.SystemPrompt, prompt.UserPrompt) { Feature = ClaudeFeature.ErrorAnalysis };
                 if (!claude.IsDemo && ErrorsServices.SourceFor(services, errors) is { } resolved && group.Samples is { Count: > 0 } found)
                 {
@@ -120,7 +123,7 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                         resolved.Source, services.GitHub?.Rest, app.App, errors.Bindings.Select(b => b.App).ToList(), found[0].At,
                         repo, repos, context?.Deployed?.Sha, context?.DefaultBranch ?? "main");
                     tools = new ErrorToolSet(backend);
-                    host = McpToolHost.TryStart(tools, ErrorToolSet.ServerName, ErrorToolSet.QualifiedNames, ErrorToolSet.MaxCalls + 3);
+                    host = McpToolHost.TryStart(tools, ErrorToolSet.ServerName, ErrorToolSet.QualifiedNames, ErrorToolSet.MaxCalls + 3, out startFailure);
                     if (host is not null)
                     {
                         prompt = ErrorPrompts.WithTools(prompt);
@@ -140,13 +143,14 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                 }
                 finally
                 {
+                    connections = host?.Connections ?? 0;
                     host?.Dispose();
                 }
 
                 if (!result.Success)
                     setError(result.Error == ClaudeErrorKind.AuthFailed ? ClaudeAuth.Hint : (result.ErrorMessage ?? "Claude could not analyse the error."));
                 else
-                    Cache[key] = new ErrorAnalysisCache(result, basis, DateTimeOffset.UtcNow, prompt.Redactions, tools is null ? null : ErrorToolSet.Describe(tools.Calls));
+                    Cache[key] = new ErrorAnalysisCache(result, basis, DateTimeOffset.UtcNow, prompt.Redactions, ToolStatus.Describe(tools is not null, startFailure, connections, tools is null ? null : ErrorToolSet.Describe(tools.Calls)));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {

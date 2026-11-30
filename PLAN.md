@@ -34,8 +34,8 @@ Command palette (Ctrl+K), keyboard shortcut help, responsive icon rail, tray, au
 
 ### Overview "Do next" queue (`Composition/NeedsYouQueue.cs`, `Ui/Pages/OverviewQueue.cs`, `Services/WatchSignals.cs`)
 One ranked list above the tiles: main red (100), error spike (95), failed deploy (90), your own PR that is blocked by CI or conflicts (80), a re-review (70), feedback
-or open threads on your PR (65), a review request (60, +5 when requested from you personally), ready to merge (55), other own-PR steps (45), Linear out of sync (35);
-each PR item gains a point per day it has waited, at most 10. The top 6 are shown; a row opens the PR, or the Drift, Errors (on that application) or Linear page.
+or open threads on your PR (65), a review request (60, +5 when requested from you personally), ready to merge (67), other own-PR steps (45), Linear out of sync (35);
+each PR item gains a point per day it has waited, at most 10. Only 3 review requests are listed one by one; the rest are one "N more review requests" row (bots such as dependabot and renovate rank below people, so they end up there). A reason is the short action label plus "last activity N days ago" from 3 days. The top 6 are shown; a row opens the PR, or the Drift, Errors (on that application) or Linear page.
 Drift, spike and Linear items come from what `BackgroundWatch` last saw (`WatchSignals`), so they exist only with notifications on and after a check has run (every 3-5 min,
 shown at the next refresh); the demo shows a sample. Pure ranking, covered by tests. Not built: snooze or dismiss, the Claude briefing using the same list, a badge on the sidebar.
 
@@ -106,7 +106,7 @@ Built:
   `ErrorToolProtocol`, `ErrorToolBackend`, `ErrorToolHost`): during an analysis the app runs a small MCP server on 127.0.0.1 (random port and bearer token, Host
   check, stops when done) and starts Claude with `--mcp-config` for only that server, `--allowedTools` for only its tools, built-ins off and `--max-turns`.
   Tools: `get_log_lines`, `get_file`, `list_files`, `get_diff`, `search_code`; they run with the app's own access so Claude never holds credentials.
-  Limits: 12 lookups, 12 000 characters per answer, 60 000 in total; only bound apps and repos; no `..`. The panel lists what Claude looked up.
+  Limits: 12 lookups, 12 000 characters per answer, 60 000 in total; only bound apps and repos; no `..`. The panel lists what Claude looked up, or says why it did not (`ToolStatus`): the tool server could not start (with the reason), Claude Code never connected to it (`McpToolHost.Connections` is 0), or it connected and chose not to look.
 
 - **Automatic first look** (`ErrorTriage.cs` in Core, `ErrorTriageService`, `ErrorTriageCard`; off by default: `ErrorsSettings.AutoTriage`, a switch in the Errors
   settings card). When `BackgroundWatch` finds a new spike it gathers the same evidence as the page (`ErrorEvidence`, the main error picked by
