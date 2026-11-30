@@ -11,9 +11,10 @@ namespace Cshubben.Ui.Pages;
 
 static class OverviewPage
 {
-    public static Element Build(HubSnapshot snap, string? selectedId, Action<string> onSelect, bool compact = false)
+    public static Element Build(HubSnapshot snap, string? selectedId, Action<string> onSelect, bool compact = false, Cshubben.Core.Composition.NeedsSignals? signals = null, Action<Page>? go = null)
     {
         var o = OverviewModel.Compute(snap);
+        var queue = Cshubben.Core.Composition.NeedsYouQueue.Build(snap, signals, snap.At);
 
         Element Tile(string label, int value, Tone tone, string hint) =>
             Card(VStack(2,
@@ -44,6 +45,7 @@ static class OverviewPage
                 Kit.PageHeader("Overview", "What needs you right now"),
                 emptyNote,
                 Border(Component<BriefingCard, BriefingProps>(new BriefingProps(snap, onSelect))).Margin(0, 0, 0, 16),
+                nothingYet && queue.Count == 0 ? Empty() : OverviewQueue.Build(queue, onSelect, go).Margin(0, 0, 0, 16),
                 (FlexRow(
                     Tile("Needs you", o.NeedsYou, o.NeedsYou > 0 ? Tone.Warning : Tone.Neutral, "across your PRs and reviews"),
                     Tile("Ready to merge", o.ReadyToMerge.Count, Tone.Success, "approved, green, no conflicts"),

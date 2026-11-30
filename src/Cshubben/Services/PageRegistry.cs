@@ -19,6 +19,7 @@ namespace Cshubben.Services;
 /// <param name="SaveSettings">Persists new settings and re-renders the shell.</param>
 /// <param name="Refresh">Reloads the data now.</param>
 /// <param name="OpenSettings">Goes to the Settings page (for "fix your token" buttons).</param>
+/// <param name="Go">Goes to another page (the Overview queue uses it to open Drift, Errors or Linear).</param>
 sealed record PageContext(
     HubSnapshot Snapshot,
     bool Loaded,
@@ -29,7 +30,8 @@ sealed record PageContext(
     Action<AppSettings> SaveSettings,
     Action Refresh,
     Action OpenSettings,
-    bool CompactRows = false);
+    bool CompactRows = false,
+    Action<Page>? Go = null);
 
 /// <summary>A count shown next to a sidebar entry.</summary>
 sealed record PageBadge(int Count, Tone Tone);
@@ -66,7 +68,7 @@ static class PageRegistry
     public static readonly IReadOnlyList<PageDef> All = new List<PageDef>
     {
         new(Page.Overview, "Overview", "", "Overview",
-            c => OverviewPage.Build(c.Snapshot, c.SelectedId, c.Select, c.CompactRows),
+            c => OverviewPage.Build(c.Snapshot, c.SelectedId, c.Select, c.CompactRows, WatchSignals.Current, c.Go),
             c => new PageBadge(OverviewModel.Compute(c.Snapshot).NeedsYou, Tone.Warning), NeedsData: true),
         new(Page.Feed, "Overview", "", "Feed",
             c => FeedPage.Build(c.Snapshot, c.Select), NeedsData: true),
