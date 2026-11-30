@@ -1,6 +1,7 @@
 using Cshubben.Core.Features.Feed;
 using Cshubben.Core.Logic;
 using Cshubben.Core.Model;
+using Cshubben.Services;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Layout;
@@ -24,7 +25,7 @@ static class Rows
 
         var repoLine = HStack(6,
             GitHubStyle.Icon(GitIcon.PullRequest, pr.IsDraft ? Tone.Neutral : Tone.Success, 14),
-            Kit.Muted($"{pr.Repo} #{pr.Number} · {pr.Author}" + (pr.IsDraft ? " · draft" : "")).TextTrimming(TextTrimming.CharacterEllipsis));
+            Kit.Muted($"{pr.Repo} #{pr.Number} · " + (Favorites.IsFavorite(pr.Author) ? "★ " : "") + pr.Author + (pr.IsDraft ? " · draft" : "")).TextTrimming(TextTrimming.CharacterEllipsis));
         var sizeLine = HStack(8,
             Kit.Muted(pr.SizeLabel),
             Kit.Muted("+" + pr.Additions).Foreground(Kit.Fg(Tone.Success)),

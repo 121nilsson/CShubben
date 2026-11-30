@@ -31,6 +31,9 @@ public sealed record AppSettings
     /// <summary>Repos marked important (owner/name): always watched by Drift and shown first there.</summary>
     public IReadOnlyList<string> ImportantRepos { get; init; } = Array.Empty<string>();
 
+    /// <summary>GitHub logins of people to see more easily: their avatar gets a ring and a star in the lists (see <see cref="FavoritePeople"/>).</summary>
+    public IReadOnlyList<string> FavoritePeople { get; init; } = Array.Empty<string>();
+
     /// <summary>Repos hidden everywhere (owner/name).</summary>
     public IReadOnlyList<string> MutedRepos { get; init; } = Array.Empty<string>();
 
@@ -90,6 +93,7 @@ public sealed record AppSettings
         FollowedRepos = RepoList.Clean(FollowedRepos),
         ImportantRepos = RepoList.Clean(ImportantRepos),
         MutedRepos = RepoList.Clean(MutedRepos),
+        FavoritePeople = Features.Settings.FavoritePeople.Clean(FavoritePeople),
         MutedOrgs = RepoList.Clean(MutedOrgs),
         ClaudeProfiles = (ClaudeProfiles ?? new Dictionary<string, ClaudeProfile>())
             .Where(kv => !string.IsNullOrWhiteSpace(kv.Key) && kv.Value is not null)
