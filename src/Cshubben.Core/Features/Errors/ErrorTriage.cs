@@ -87,8 +87,12 @@ public static class ErrorTriagePrompts
         return flat.Length <= max ? flat : flat[..max] + "…";
     }
 
-    /// <summary>The prompt for one error of a spiking application.</summary>
-    public static ErrorPrompt Build(string app, ErrorGroup group, ErrorEvidence evidence, DateTimeOffset now)
+    /// <summary>
+    /// The prompt for one error of a spiking application. <paramref name="examples"/> are earlier first looks the engineer rated
+    /// (see <see cref="ErrorTriageStore.Examples"/>): they show what was useful and what was wrong, and say nothing about this error.
+    /// </summary>
+    public static ErrorPrompt Build(string app, ErrorGroup group, ErrorEvidence evidence, DateTimeOffset now,
+        (IReadOnlyList<ErrorTriage> Right, IReadOnlyList<ErrorTriage> Wrong)? examples = null)
     {
         ArgumentNullException.ThrowIfNull(group);
         ArgumentNullException.ThrowIfNull(evidence);
@@ -121,6 +125,14 @@ public static class ErrorTriagePrompts
         }
 
         sb.Append(ErrorEvidenceText.Render(evidence, group, now, Safe));
+
+        if (examples is { } rated && (rated.Right.Count > 0 || rated.Wrong.Count > 0))
+        {
+            sb.Append("\n--- Earlier first looks the engineer rated (other errors, only for calibration: copy their depth and care, never their conclusions) ---\n");
+            foreach (var e in rated.Right) sb.Append("RIGHT (").Append(e.App).Append("): ").Append(Safe(Flat(e.Headline, 160))).Append(" | ").Append(Safe(Flat(e.Cause, 400))).Append('\n');
+            foreach (var e in rated.Wrong) sb.Append("WRONG (").Append(e.App).Append("): ").Append(Safe(Flat(e.Headline, 160))).Append(" | ").Append(Safe(Flat(e.Cause, 400))).Append('\n');
+        }
+
         return new ErrorPrompt(System, sb.ToString(), redactions);
     }
 }
@@ -272,6 +284,38 @@ public sealed class ErrorTriageStore
             list[at] = list[at] with { Verdict = verdict };
             Save(list);
             return true;
+        }
+    }
+
+    /// <summary>
+    /// Earlier first looks the user rated, to calibrate the next one: up to <paramref name="rightMax"/> that were right (the style and depth
+    /// wanted) and <paramref name="wrongMax"/> that were wrong (reasoning not to repeat). The same application first, then the newest.
+    /// </summary>
+    public (IReadOnlyList<ErrorTriage> Right, IReadOnlyList<ErrorTriage> Wrong) Examples(string app, int rightMax = 3, int wrongMax = 2)
+    {
+        lock (_gate)
+        {
+            var list = Load();
+            IReadOnlyList<ErrorTriage> Pick(TriageVerdict verdict, int max) => list
+                .Where(r => r.Verdict == verdict)
+                .OrderByDescending(r => string.Equals(r.Triage.App, app, StringComparison.OrdinalIgnoreCase))
+                .ThenByDescending(r => r.Triage.At)
+                .Take(max)
+                .Select(r => r.Triage)
+                .ToList();
+            return (Pick(TriageVerdict.Right, rightMax), Pick(TriageVerdict.Wrong, wrongMax));
+        }
+    }
+
+    /// <summary>How many triages there are, and how many of them were rated right, wrong or not at all.</summary>
+    public (int Right, int Wrong, int Unrated) Counts()
+    {
+        lock (_gate)
+        {
+            var list = Load();
+            var right = list.Count(r => r.Verdict == TriageVerdict.Right);
+            var wrong = list.Count(r => r.Verdict == TriageVerdict.Wrong);
+            return (right, wrong, list.Count - right - wrong);
         }
     }
 

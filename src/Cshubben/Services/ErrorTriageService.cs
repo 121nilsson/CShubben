@@ -58,7 +58,7 @@ static class ErrorTriageService
             if (top.Samples is { Count: > 0 } samples)
                 evidence = evidence with { LogContext = await ErrorsServices.LogContextAsync(services, errors, spike.App, samples[0], cancellationToken).ConfigureAwait(false) };
 
-            var prompt = ErrorTriagePrompts.Build(spike.App, top, evidence, now);
+            var prompt = ErrorTriagePrompts.Build(spike.App, top, evidence, now, Store.Examples(spike.App));
             var request = new ClaudeRequest(prompt.SystemPrompt, prompt.UserPrompt)
             {
                 Feature = ClaudeFeature.ErrorTriage,

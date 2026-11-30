@@ -272,3 +272,91 @@ public class ErrorTriageTests
         Assert.False(new Cshubben.Core.Features.Settings.ErrorsSettings().AutoTriage);
     }
 }
+
+public class ErrorTriageExamplesTests
+{
+    private static readonly DateTimeOffset Noon = new(2026, 11, 29, 20, 0, 0, TimeSpan.Zero);
+
+    private static TriageRecord Rec(string key, string app, TriageVerdict verdict, int minutesAgo, string headline = "h") =>
+        new(key, new ErrorTriage(app, "k", headline, "cause of " + key, TriageConfidence.Medium, null, "n", Noon.AddMinutes(-minutesAgo)), verdict);
+
+    private static ErrorTriageStore Filled(string path, params TriageRecord[] records)
+    {
+        var store = new ErrorTriageStore(path);
+        foreach (var r in records)
+        {
+            store.Add(r with { Verdict = TriageVerdict.Unrated });
+            if (r.Verdict != TriageVerdict.Unrated) store.Rate(r.Key, r.Verdict);
+        }
+
+        return store;
+    }
+
+    private static string TempFile() => Path.Combine(Path.GetTempPath(), "cshubben-triage-" + Guid.NewGuid().ToString("N"), "error-triage.json");
+
+    [Fact]
+    public void Examples_are_the_rated_ones_the_same_application_first_then_the_newest()
+    {
+        var path = TempFile();
+        try
+        {
+            var store = Filled(path,
+                Rec("a", "other", TriageVerdict.Right, 10),
+                Rec("b", "binders-api", TriageVerdict.Right, 500),
+                Rec("c", "other", TriageVerdict.Right, 20),
+                Rec("d", "other", TriageVerdict.Right, 30),
+                Rec("e", "x", TriageVerdict.Wrong, 5),
+                Rec("f", "binders-api", TriageVerdict.Wrong, 900),
+                Rec("g", "y", TriageVerdict.Wrong, 1),
+                Rec("h", "y", TriageVerdict.Wrong, 2),
+                Rec("i", "x", TriageVerdict.Unrated, 1));
+
+            var (right, wrong) = store.Examples("Binders-Api");
+
+            Assert.Equal(new[] { "binders-api", "other", "other" }, right.Select(r => r.App).ToArray());
+            Assert.Equal(3, right.Count);
+            Assert.Equal(2, wrong.Count);
+            Assert.Equal("binders-api", wrong[0].App);
+            Assert.DoesNotContain(wrong.Concat(right), t => t.GroupKey == "unrated");
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, true);
+        }
+    }
+
+    [Fact]
+    public void Counts_split_the_triages_into_right_wrong_and_not_rated()
+    {
+        var path = TempFile();
+        try
+        {
+            var store = Filled(path, Rec("a", "x", TriageVerdict.Right, 1), Rec("b", "x", TriageVerdict.Wrong, 1), Rec("c", "x", TriageVerdict.Unrated, 1), Rec("d", "x", TriageVerdict.Unrated, 1));
+
+            Assert.Equal((1, 1, 2), store.Counts());
+        }
+        finally
+        {
+            Directory.Delete(Path.GetDirectoryName(path)!, true);
+        }
+    }
+
+    [Fact]
+    public void The_prompt_shows_the_rated_examples_as_calibration_with_sensitive_text_removed()
+    {
+        var group = new ErrorGroup("k1", "Title", "detail", null, ErrorKind.Exception, 10, Noon.AddHours(-1), Noon, new[] { "pod" }, new int[288], null, null);
+        var evidence = new ErrorEvidence(new AppSpike("a", new int[288], 10, 1, 1, 1, Trend.Up, true), ErrorWindow.Ending(Noon, TimeSpan.FromMinutes(5), 288),
+            null, null, null, true, new[] { group }, Array.Empty<DeployedVersion>());
+        var right = new[] { new ErrorTriage("other", "k", "Timeouts after deploy", "Db calls for user@example.com time out.", TriageConfidence.High, null, "", Noon) };
+        var wrong = new[] { new ErrorTriage("x", "k", "A guess", "Nothing backed it.", TriageConfidence.Low, null, "", Noon) };
+
+        var with = ErrorTriagePrompts.Build("a", group, evidence, Noon, (right, wrong));
+        var without = ErrorTriagePrompts.Build("a", group, evidence, Noon);
+
+        Assert.Contains("RIGHT (other): Timeouts after deploy", with.UserPrompt);
+        Assert.Contains("WRONG (x): A guess", with.UserPrompt);
+        Assert.Contains("never their conclusions", with.UserPrompt);
+        Assert.DoesNotContain("user@example.com", with.UserPrompt);
+        Assert.DoesNotContain("Earlier first looks", without.UserPrompt);
+    }
+}
