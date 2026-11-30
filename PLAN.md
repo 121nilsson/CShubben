@@ -3,7 +3,7 @@
 A hub over **GitHub pull requests, Linear issues, error logs and Claude**, plus a place for **notes, ideas and files**.
 Windows desktop, .NET 11 / C# 15, Microsoft.UI.Reactor. Sibling to My-hub (Rust/GPUI), which we ported the best parts of and improve.
 
-Last checked against the code on `main` at `9fec9df` (2026-11-30). Everything under "Built" exists in the code and has tests where it is logic.
+Last checked against the code on `main` at `888eb8e` (2026-11-30). Everything under "Built" exists in the code and has tests where it is logic.
 Nothing here has been proven against a real account unless it says so: see "Not verified".
 
 ## Principles
@@ -83,7 +83,7 @@ Built:
   from the log path, which is wrong for repos without `src`).
 - **Redaction** (`LogRedactor`): credentials, well-known token shapes, e-mail, personal identity numbers (Luhn), IPv4/IPv6 are removed before anything goes to
   Claude, into copied summaries or into issues.
-- **Actions**: copy summary (app or error), create Linear issue from an error group (`ErrorIssue`), spike toast that opens the Errors page on that app
+- **Actions**: copy summary (app or error), create Linear issue from an error group (`ErrorIssue`), save an analysis to notes (`ErrorNote`), spike toast that opens the Errors page on that app
   (`cshubben://errors/<app>`).
 - **Claude analysis**: the prompt holds the spike timeline, rate against normal and last week, deployments, the app's other errors, earlier lines of this error and
   the same pod's lines 90 s before to 30 s after (`ErrorEvidence`, `ErrorEvidenceText`, `LogContextWindow`). **Lookup tools** (PR #20, `ErrorTools`,
@@ -98,11 +98,12 @@ to spike (cheap model, structured answer, once per app/error/deploy, a "was it r
 change, not code); (5) a spike that is already running when the app starts gives no toast; (6) the narrow (640 px) detail view and the issue button have not
 been photographed.
 
-## Pull requests #21 and #22 are NOT on main
-They were stacked (#21 with base `errors-claude-tools`, #22 with base `errors-save-analysis`) and were merged into their parent branches after #20 had already gone
-to `main`, so their code never reached `main`. They hold **save an Errors analysis to notes** (`ErrorNote`), a shared MCP tool kit (`Shared/McpTools`,
-`McpToolHost`) and **Ask Claude on a PR with more context and lookup tools** (`PrContext`, `PrTools`, `PrAssist`). To land them, open a PR from
-`pr-ask-claude-context` against `main`. Remove this section when that is done.
+## Claude on a pull request (PR #22, landed with #23: `PrContext`, `PrTools`, `PrAssist`)
+"Ask Claude" on a PR gets context built by the app (`PrContext`): the repository's own rules file, up to 3 linked issues, the changed files (150), commits (30),
+open threads (20) and the failing checks with a log excerpt (5), each capped. It can also look things up while it answers, through the same local MCP mechanism as the
+Errors analysis (`Shared/McpTools`, `McpToolHost`): `get_file` and `list_files` at the head or base commit, the patch of one changed file, and `search_code`; only this
+repository, 10 lookups, 14 000 characters per answer, 70 000 in total. Not built: findings that must cite file, line and a quote checked against the diff, and a full
+review from the Code review page. Not verified with a real run (same questions as the Errors lookup tools).
 
 ## Distribution
 - **Velopack** (`vpk`) with GitHub Releases as the update feed. `release.yml` runs on tags `v*` (tag `v1.2.3` → package version `1.2.3`), publishes x64 and ARM64,
@@ -130,10 +131,9 @@ No real token existed in the sandbox, so none of these have been seen working:
 - Speed of the caches against a real account; the Settings repository list (Important toggle) and dark Settings/Notes have not been seen in a screenshot.
 
 ## Next (suggested order)
-1. Land #21/#22 on `main` (see above).
-2. Run the "Not verified" list against real accounts and fix what breaks.
-3. Errors: automatic triage with a "was it right?" button, then worktree analysis.
-4. Review: a full Claude review from the review page where each finding must cite file, line and a quote that the app checks against the diff before it becomes a
+1. Run the "Not verified" list against real accounts and fix what breaks.
+2. Errors: automatic triage with a "was it right?" button, then worktree analysis.
+3. Review: a full Claude review from the review page where each finding must cite file, line and a quote that the app checks against the diff before it becomes a
    draft comment; fill the inspector Files tab (or remove it); risk-ordered file list.
-5. One prioritized "needs you now" queue across PRs, deploys, spiking apps and Linear, plus a notification history (bell).
-6. Linear team board and cycle progress; the accessibility remainder.
+4. One prioritized "needs you now" queue across PRs, deploys, spiking apps and Linear, plus a notification history (bell).
+5. Linear team board and cycle progress; the accessibility remainder.
