@@ -2,6 +2,7 @@ using System.Globalization;
 using Cshubben.Core.Features.Claude;
 using Cshubben.Core.Features.Review;
 using Cshubben.Core.Logic;
+using Cshubben.Core.Shared;
 using Cshubben.Services;
 using Cshubben.Ui.Assist;
 using Microsoft.UI.Reactor;
@@ -37,28 +38,80 @@ sealed partial class ReviewWorkspace
         var title = Props.Pr?.Title ?? (Target.Title.Length > 0 ? Target.Title : Target.Label);
         var description = Props.Pr?.Description ?? Props.Context.Description;
         var files = Props.Full.Files;
-        var prompt = FindingsPrompts.Build(title, description, files);
+        var pr = Props.Pr;
+        var prompt = FindingsPrompts.Build(title, description, files, FindingOutcomes.Store.Examples(Target.Repo));
 
         Update(s => s with { Findings = new FindingsState { Running = true, Note = NoteFor(prompt) } });
         Run(async () =>
         {
             ClaudeResult result;
+            string? basis = null;
+            string? lookups = null;
             try
             {
-                var request = new ClaudeRequest(prompt.SystemPrompt, prompt.UserPrompt)
+                var claude = IntegrationServices.Claude;
+                var pair = new PromptPair(prompt.SystemPrompt, prompt.UserPrompt);
+
+                // Threads, checks, linked issues, repository rules and the lookup tools. Extra: without them the review still runs.
+                PrAssistSession? session = null;
+                if (pr is not null && !claude.IsDemo)
+                {
+                    try
+                    {
+                        session = await IntegrationServices.PrAssist.OpenAsync(pr, CancellationToken.None);
+                    }
+                    catch (Exception ex) when (ex is not OperationCanceledException)
+                    {
+                        session = null;
+                    }
+                }
+
+                if (session is not null)
+                {
+                    pair = Prompts.WithPrContext(pair, session.Context);
+                    basis = session.Context.Describe();
+                }
+
+                var request = new ClaudeRequest(pair.SystemPrompt, pair.UserPrompt)
                 {
                     Feature = ClaudeFeature.Review,
                     Timeout = ClaudeRequest.ReviewTimeout,
                     KeepOnlyGitHubLinks = false,
                 };
-                result = await IntegrationServices.Claude.RunAsync(request, CancellationToken.None);
+
+                PrToolSet? tools = null;
+                McpToolHost? host = null;
+                string? startFailure = null;
+                var connections = 0;
+                if (session is not null)
+                {
+                    tools = new PrToolSet(session.Backend);
+                    host = McpToolHost.TryStart(tools, PrToolSet.ServerName, PrToolSet.QualifiedNames, PrToolSet.MaxCalls + 3, out startFailure);
+                    if (host is not null)
+                    {
+                        var withTools = Prompts.WithPrTools(pair);
+                        request = request with { SystemPrompt = withTools.SystemPrompt, Tools = host.Access };
+                    }
+                }
+
+                try
+                {
+                    result = await claude.RunAsync(request, CancellationToken.None);
+                }
+                finally
+                {
+                    connections = host?.Connections ?? 0;
+                    host?.Dispose();
+                }
+
+                lookups = ToolStatus.Describe(tools is not null, startFailure, connections, tools is null ? null : PrToolSet.Describe(tools.Calls));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
                 result = ClaudeResult.Fail(ClaudeErrorKind.Failed, ex.Message, "", TimeSpan.Zero);
             }
 
-            var next = new FindingsState { Note = NoteFor(prompt) };
+            var next = new FindingsState { Note = NoteFor(prompt), Basis = basis ?? "", Lookups = lookups ?? "" };
             if (!result.Success)
             {
                 next = next with { Error = result.Error == ClaudeErrorKind.AuthFailed ? ClaudeAuth.Hint : (result.ErrorMessage ?? "Claude could not review the pull request.") };
@@ -86,8 +139,22 @@ sealed partial class ReviewWorkspace
             : "Claude did not see " + (prompt.FilesSkipped.Count == 1 ? "1 file" : prompt.FilesSkipped.Count + " files")
               + " (lock files, generated code, binaries or too large)" + (prompt.Truncated ? " and some of the diff was cut" : "") + ".";
 
+    /// <summary>Keeps what happened to a finding, so the next review in this repository learns from it. A full disk must not break the review.</summary>
+    private void RememberOutcome(ReviewFinding finding, bool added)
+    {
+        try
+        {
+            FindingOutcomes.Store.Record(new FindingOutcome(Target.Repo, finding.Severity, finding.Title, added, DateTimeOffset.UtcNow));
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Not kept; the finding was handled all the same.
+        }
+    }
+
     private void AddFinding(ReviewFinding finding)
     {
+        RememberOutcome(finding, true);
         var comment = new PendingComment(Guid.NewGuid().ToString("N"), finding.Path, finding.Line, finding.Side, null, FindingText.CommentBody(finding), DateTimeOffset.UtcNow);
         Update(s => s with
         {
@@ -97,7 +164,13 @@ sealed partial class ReviewWorkspace
         });
     }
 
-    private void DismissFinding(ReviewFinding finding) =>
+    private void DismissFinding(ReviewFinding finding)
+    {
+        RememberOutcome(finding, false);
+        DismissInState(finding);
+    }
+
+    private void DismissInState(ReviewFinding finding) =>
         Update(s => s with { Findings = s.Findings is null ? null : s.Findings with { Handled = s.Findings.Handled.Append(FindingKey(finding)).ToList() } });
 
     /// <summary>Opens the file at the line of a finding, with the cursor on it, and puts the panel out of the way.</summary>
@@ -160,7 +233,14 @@ sealed partial class ReviewWorkspace
                     + (result.Rejected.Count > 4 ? "; …" : "") + ".").TextWrapping());
             }
 
+            if (state.Basis.Length > 0) body.Add(Kit.Muted("Also shown to Claude: " + state.Basis.Replace("Also shown to Claude: ", "")).TextWrapping());
+            if (state.Lookups.Length > 0) body.Add(Kit.Muted(state.Lookups).TextWrapping());
             if (state.Meta.Length > 0) body.Add(Kit.Muted(state.Meta));
+
+            var score = FindingOutcomes.Store.Counts();
+            if (score.Added + score.Dismissed > 0)
+                body.Add(Kit.Muted("So far you made " + score.Added + " of Claude's findings into comments and dismissed " + score.Dismissed
+                    + ". A few of each are shown to Claude as examples the next time in this repository.").TextWrapping());
         }
 
         var unavailable = claude.IsAvailable ? null : Parts.Banner("Claude Code is not installed", "Install Claude Code and sign in (claude auth login) to review with Claude.", Tone.Warning);

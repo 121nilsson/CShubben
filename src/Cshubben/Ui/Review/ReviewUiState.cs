@@ -25,6 +25,12 @@ sealed record FindingsState
     /// <summary>Says what Claude did not see (lock files, generated code, a cut diff).</summary>
     public string Note { get; init; } = string.Empty;
 
+    /// <summary>What else Claude was shown (threads, checks, linked issues, rules), from the pull request context.</summary>
+    public string Basis { get; init; } = string.Empty;
+
+    /// <summary>Whether the lookup tools worked (see <c>ToolStatus</c>).</summary>
+    public string Lookups { get; init; } = string.Empty;
+
     public IReadOnlyList<string> Handled { get; init; } = Array.Empty<string>();
 }
 
