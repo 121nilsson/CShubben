@@ -144,7 +144,7 @@ sealed class SubmitDialog : Component<SubmitProps>
             ? "No pending comments"
             : p.PendingCount == 1 ? "1 pending comment will be posted" : p.PendingCount + " pending comments will be posted";
 
-        var card = ReviewKit.Surface(FlexColumn(
+        var card = ReviewKit.Overlay(FlexColumn(
                 FlexRow(
                     BodyStrong("Submit your review").Flex(grow: 1),
                     ToggleButton(preview ? "Edit" : "Preview", preview, setPreview).AutomationName("Toggle preview")) with { ColumnGap = 8 },
@@ -189,7 +189,7 @@ static class HelpOverlay
             TextBlock(s.Keys).FontFamily(ReviewKit.Mono).SemiBold().Grid(column: 0),
             TextBlock(s.What).TextWrapping().Grid(column: 1))).ToArray();
 
-        var card = ReviewKit.Surface(FlexColumn(
+        var card = ReviewKit.Overlay(FlexColumn(
             BodyStrong("Keyboard shortcuts"),
             VStack(8, rows),
             Kit.Muted("Shortcuts work after you click inside the review. They pause while you type."),

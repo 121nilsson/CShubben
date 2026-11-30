@@ -35,3 +35,8 @@ The Reactor repo is public and ships agent docs. If `/home/claude/microsoft/micr
 1. Edit. 2. Commit and push to `main` (or a branch). 3. `gh run watch <id> -R 121nilsson/CShubben --exit-status`.
 4. On red: `gh run view <id> -R 121nilsson/CShubben --log-failed | grep -E "error|warn"`; Reactor errors come with `→ try:` hints, use them.
 5. Look at the result with the `ci-screenshots` skill.
+
+## Floating cards must be opaque
+Theme tokens such as `Theme.CardBackground` and `Card(...)` are translucent. A dialog, palette or panel that sits on top of other content must use
+`.Set(Kit.SolidSurface)` (or `ReviewKit.Overlay` in the review view), otherwise the page behind shows through and the text is hard to read. Check it in a screenshot
+where the card covers real content, not empty space.

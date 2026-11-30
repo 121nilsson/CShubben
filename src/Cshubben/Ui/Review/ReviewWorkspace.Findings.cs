@@ -165,7 +165,7 @@ sealed partial class ReviewWorkspace
 
         var unavailable = claude.IsAvailable ? null : Parts.Banner("Claude Code is not installed", "Install Claude Code and sign in (claude auth login) to review with Claude.", Tone.Warning);
 
-        var card = Card(VStack(10,
+        var card = ReviewKit.Overlay(VStack(10,
             Grid(
                 columns: [GridSize.Star(), GridSize.Auto],
                 rows: [GridSize.Auto],

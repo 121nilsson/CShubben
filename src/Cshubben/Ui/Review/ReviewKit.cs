@@ -132,6 +132,10 @@ static class ReviewKit
         return Border(bar).CornerRadius(height / 2);
     }
 
+    /// <summary>A card that floats over the diff (dialogs and panels): opaque, unlike <see cref="Surface"/> which sits in the page.</summary>
+    public static Element Overlay(Element content) =>
+        Border(content).Set(Kit.SolidSurface).WithBorder(Theme.ControlStroke).CornerRadius(8).Padding(12);
+
     public static Element Surface(Element content) =>
         Border(content).Background(Theme.CardBackground).WithBorder(Theme.ControlStroke).CornerRadius(8).Padding(12);
 }

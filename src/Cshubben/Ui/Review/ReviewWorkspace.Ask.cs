@@ -106,7 +106,7 @@ sealed partial class ReviewWorkspace
         var code = Border(ScrollView(TextBlock(ask.Selection.Code).FontFamily("Cascadia Mono").FontSize(12).TextWrapping()))
             .MaxHeight(140).Padding(8).CornerRadius(6).Background(Theme.SubtleFill);
 
-        var card = Card(VStack(10,
+        var card = ReviewKit.Overlay(VStack(10,
             Grid(
                 columns: [GridSize.Star(), GridSize.Auto],
                 rows: [GridSize.Auto],
