@@ -168,7 +168,7 @@ sealed class ErrorsPage : Component<PageContext>
                 var list = AppList(snapshot, selected, Pick, quietOpen, setQuietOpen);
                 var detail = selected is null
                     ? Card(Kit.Muted("Pick an application."))
-                    : Detail(ctx, errors, snapshot, selected, groups, deploys, Parts.Peek(lastWeek), resolved?.Source.LineLimit ?? GroupSampling.MaxLines, now, Refresh, expanded, setExpanded, sort, setSort);
+                    : Detail(ctx, errors, snapshot, selected, groups, deploys, Parts.Peek(lastWeek), resolved?.Source.LineLimit ?? GroupSampling.MaxLines, resolved?.Source.IsDemo == true, now, Refresh, expanded, setExpanded, sort, setSort);
 
                 if (narrow)
                 {
@@ -306,6 +306,7 @@ sealed class ErrorsPage : Component<PageContext>
         AsyncValue<IReadOnlyList<DeployedVersion>> deployments,
         LastWeekLogs? lastWeek,
         int lineLimit,
+        bool demo,
         DateTimeOffset now,
         Action refresh,
         string expanded,
@@ -370,6 +371,12 @@ sealed class ErrorsPage : Component<PageContext>
                 .Background(startLink is null ? Theme.SubtleFill : Kit.Bg(Tone.Warning)).CornerRadius(6).Padding(10, 6)
             : null;
 
+        // Claude's automatic first look (when it is switched on and has made one in the last day). The demo shows a sample.
+        TriageRecord? triage = demo
+            ? (app.IsSpike && app.App == "binders-api" ? DemoErrorSource.SampleTriage(now) : null)
+            : app.IsSpike ? ErrorTriageService.Store.Latest(app.App, now.AddHours(-24)) : null;
+        Element? triageCard = triage is null ? null : ErrorTriageCard.Build(new ErrorTriageCardProps(triage, repo, demo));
+
         var commitUrl = startLink is null ? null : ErrorLinks.CommitUrl(repo, startLink.Deploy.Sha);
         var overviewActions = FlexRow(
             commitUrl is null ? null : Button("Open deploy on GitHub", () => ExternalActions.OpenUrl(commitUrl)).AutomationName("Open the deployed commit on GitHub"),
@@ -383,6 +390,7 @@ sealed class ErrorsPage : Component<PageContext>
             facts,
             weeklyLine is null ? null : Kit.Muted(weeklyLine).TextWrapping(),
             startCard,
+            triageCard,
             bindBanner,
             chart.Margin(0, 4, 0, 0),
             app.Total == 0 ? null : overviewActions));

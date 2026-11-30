@@ -26,6 +26,9 @@ public enum ClaudeFeature
 
     /// <summary>Why an error in the logs happened, from the log line and the deployed code.</summary>
     ErrorAnalysis,
+
+    /// <summary>The short first look at a spiking application that is made without anyone asking.</summary>
+    ErrorTriage,
 }
 
 public static class ClaudeFeatures
@@ -40,14 +43,15 @@ public static class ClaudeFeatures
         ClaudeFeature.CodeQuestion => "Questions about code lines",
         ClaudeFeature.Activity => "Activity summaries (day, week, year)",
         ClaudeFeature.ErrorAnalysis => "Error analysis on Errors",
+        ClaudeFeature.ErrorTriage => "Automatic first look at error spikes",
         _ => "Drafted replies and Linear issues",
     };
 
     /// <summary>The model a feature uses when nothing is chosen for it: summaries of what happened are cheap, the rest follow the general setting.</summary>
-    public static string DefaultModel(ClaudeFeature feature) => feature == ClaudeFeature.Activity ? "haiku" : "";
+    public static string DefaultModel(ClaudeFeature feature) => feature is ClaudeFeature.Activity or ClaudeFeature.ErrorTriage ? "haiku" : "";
 
     /// <summary>The effort a feature uses when nothing is chosen for it.</summary>
-    public static string DefaultEffort(ClaudeFeature feature) => feature == ClaudeFeature.Activity ? "low" : "";
+    public static string DefaultEffort(ClaudeFeature feature) => feature is ClaudeFeature.Activity or ClaudeFeature.ErrorTriage ? "low" : "";
 
     /// <summary>Reads a feature name saved in settings. Null for anything unknown.</summary>
     public static ClaudeFeature? Parse(string? name) =>

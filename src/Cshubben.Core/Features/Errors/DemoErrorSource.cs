@@ -51,6 +51,21 @@ public sealed class DemoErrorSource : IErrorSource
         _clock = clock ?? (() => DateTimeOffset.UtcNow);
     }
 
+    /// <summary>A first look for the spiking demo application, so the page and the screenshots show what automatic triage gives.</summary>
+    public static TriageRecord SampleTriage(DateTimeOffset now) => new(
+        "demo|binders-api",
+        new ErrorTriage(
+            "binders-api",
+            "demo",
+            "Null reference in the permission lookup since the last deploy",
+            "The spike began 45 minutes ago, 12 minutes after a deployment, and almost all errors are one NullReferenceException in PolicyServerRuntimeRepository.GetGroups. "
+            + "The same error was not in the logs before the deployment.",
+            TriageConfidence.Medium,
+            "bbc6c45f6",
+            "Open the deployed commit and check what changed in the permission lookup.",
+            now.AddMinutes(-30),
+            "haiku"));
+
     /// <summary>The applications of the demo data.</summary>
     public static IReadOnlyList<string> AppNames { get; } = Profiles.Select(p => p.App).ToList();
 
