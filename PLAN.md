@@ -60,10 +60,10 @@ but not sent) and answers with one JSON object (`summary`, up to 12 `findings` w
 checks each finding against the diff: the quote must be on the line it names, on that side; a line number that is a little off is moved to the line that has the
 quote (the nearest when several do and one is clearly nearest); a quote that is nowhere in the file, a file that is not in the diff or a quote under 4 characters
 drops the finding, and the panel lists what was dropped and why. Each surviving finding has **Add as comment** (a draft in the pending review, editable, posted only
-on submit), **Go to line** and **Dismiss**. Uses `ClaudeFeature.Review` for model and effort; no tools. Not verified with a real review: answer quality, cost,
+on submit), **Go to line** and **Dismiss**. Uses `ClaudeFeature.Review` for model and effort. Like "Ask Claude" it also gets the PR context (`PrContext`: review threads, failing checks, linked issues, repository rules, commits; `Prompts.WithPrContext`) and the PR lookup tools (`PrTools` through `McpToolHost`, with `ToolStatus` under the panel saying whether they worked). What you do with a finding is kept (`FindingOutcomeStore`, `finding-outcomes.json`: used as a comment or dismissed, titles only) and up to 3 of each for the same repository go into the next review prompt as calibration; the panel shows the totals. Not verified with a real review: answer quality, cost,
 how often the quote check drops a good finding.
-Not built: markdown preview and @mentions in the composer, a risk-ordered file list, the PR context and lookup tools (`PrContext`, `PrTools`) in this review (the
-inspector's "Ask Claude" and "Draft review" have them), a key for the Claude review, a single always-visible "next unresolved thread / unviewed file" button
+Not built: markdown preview and @mentions in the composer, a risk-ordered file list, a way to see or clear the kept outcomes (
+the file is plain JSON), a key for the Claude review, a single always-visible "next unresolved thread / unviewed file" button
 (`NextUnviewedFile` exists in `ReviewSession`).
 Every view should keep "Open on GitHub" one click away.
 
@@ -161,7 +161,6 @@ No real token existed in the sandbox, so none of these have been seen working:
 ## Next (suggested order)
 1. Run the "Not verified" list against real accounts and fix what breaks.
 2. Errors: a worktree of the deployed commit for deeper analysis, with cost caps.
-3. Review: give the Claude review the PR context and lookup tools, a risk-ordered file list, and a "was it useful?" verdict on findings (like the Errors first look);
-   fill the inspector Files tab (or remove it).
+3. Review: a risk-ordered file list; fill the inspector Files tab (or remove it).
 4. Notifications page: filter by kind, mute a kind from a row; the accessibility remainder.
 5. Linear team board and cycle progress; the accessibility remainder.
