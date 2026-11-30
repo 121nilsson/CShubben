@@ -1,3 +1,4 @@
+using Cshubben.Core.Composition;
 using Cshubben.Core.Features.Settings;
 using Cshubben.Core.Logic;
 using Cshubben.Core.Model;
@@ -69,9 +70,12 @@ static class PageRegistry
     {
         new(Page.Overview, "Overview", "", "Overview",
             c => OverviewPage.Build(c.Snapshot, c.SelectedId, c.Select, c.CompactRows, WatchSignals.Current, c.Go),
-            c => new PageBadge(OverviewModel.Compute(c.Snapshot).NeedsYou, Tone.Warning), NeedsData: true),
+            OverviewBadge, NeedsData: true),
         new(Page.Feed, "Overview", "", "Feed",
             c => FeedPage.Build(c.Snapshot, c.Select), NeedsData: true),
+        new(Page.Notifications, "Overview", "", "Notifications",
+            c => Component<NotificationsPage, PageContext>(c),
+            _ => NotificationHistory.Store.UnreadCount() is var unread && unread > 0 ? new PageBadge(unread, Tone.Accent) : null),
 
         new(Page.Mine, "Pull requests", "", "My PRs",
             c => PrListPages.Mine(c.Snapshot, c.SelectedId, c.Select, c.CompactRows),
@@ -127,5 +131,14 @@ static class PageRegistry
     }
 
     /// <summary>Review-queue entries that need the viewer: not reviewed yet, or updated since the review.</summary>
+    /// <summary>The Overview badge: how many rows the "Do next" queue shows (snoozed ones left out), red when something in it is broken for others.</summary>
+    public static PageBadge? OverviewBadge(PageContext c)
+    {
+        var now = DateTimeOffset.UtcNow;
+        var queue = QueueSnoozes.Store.Filter(NeedsYouQueue.Build(c.Snapshot, WatchSignals.Current, c.Snapshot.At), now);
+        if (queue.Count == 0) return null;
+        return new PageBadge(queue.Count, queue.Any(i => i.Tone == Tone.Danger) ? Tone.Danger : Tone.Warning);
+    }
+
     public static int WaitingOnYou(HubSnapshot snap) => OverviewModel.Compute(snap).ReviewsForYou.Count;
 }
