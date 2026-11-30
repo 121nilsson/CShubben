@@ -1,3 +1,4 @@
+using Cshubben.Core.Shared;
 using System.Globalization;
 using Cshubben.Core.Features.Claude;
 using Cshubben.Core.Features.Notes;
@@ -75,10 +76,12 @@ sealed class ClaudePanel : Component<ClaudePanelProps>
 
                 PrToolSet? tools = null;
                 McpToolHost? host = null;
+                string? startFailure = null;
+                var connections = 0;
                 if (session is not null && preset != ClaudePreset.Summarize && !claude.IsDemo)
                 {
                     tools = new PrToolSet(session.Backend);
-                    host = McpToolHost.TryStart(tools, PrToolSet.ServerName, PrToolSet.QualifiedNames, PrToolSet.MaxCalls + 3);
+                    host = McpToolHost.TryStart(tools, PrToolSet.ServerName, PrToolSet.QualifiedNames, PrToolSet.MaxCalls + 3, out startFailure);
                     if (host is not null)
                     {
                         var withTools = Prompts.WithPrTools(new PromptPair(request.SystemPrompt, request.UserPrompt));
@@ -92,10 +95,11 @@ sealed class ClaudePanel : Component<ClaudePanelProps>
                 }
                 finally
                 {
+                    connections = host?.Connections ?? 0;
                     host?.Dispose();
                 }
 
-                lookups = tools is null ? null : PrToolSet.Describe(tools.Calls);
+                lookups = ToolStatus.Describe(tools is not null, startFailure, connections, tools is null ? null : PrToolSet.Describe(tools.Calls));
             }
             catch (Exception ex)
             {

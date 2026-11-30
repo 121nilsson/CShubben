@@ -5,7 +5,7 @@ using Cshubben.Core.Model;
 
 namespace Cshubben.Core.Composition;
 
-public enum NeedKind { MainRed, ErrorSpike, DeployFailed, PullRequest, ReadyToMerge, Review, LinearSync }
+public enum NeedKind { MainRed, ErrorSpike, DeployFailed, PullRequest, ReadyToMerge, Review, ReviewBacklog, LinearSync }
 
 /// <summary>One thing in the "do next" queue.</summary>
 /// <param name="Key">Stable id (so the list does not flicker and a row keeps its identity).</param>
@@ -40,10 +40,18 @@ public static class NeedsYouQueue
     public const int ReReviewScore = 70;
     public const int OwnAttentionScore = 65;
     public const int ReviewScore = 60;
-    public const int MergeScore = 55;
+    public const int MergeScore = 67;
     public const int OwnOtherScore = 45;
     public const int LinearScore = 35;
     public const int MaxAgeBonus = 10;
+
+    /// <summary>The most review requests listed one by one; the rest are one summary row, so a long review queue does not bury everything else.</summary>
+    public const int MaxReviews = 3;
+
+    /// <summary>A review request from a bot (dependabot, renovate) ranks below every other review request.</summary>
+    public const int BotReviewScore = 30;
+
+    public const int BacklogScore = 50;
 
     public static IReadOnlyList<NeedItem> Build(HubSnapshot snapshot, NeedsSignals? signals, DateTimeOffset now)
     {
@@ -75,16 +83,34 @@ public static class NeedsYouQueue
                 NextActionKind.AddressChanges or NextActionKind.ResolveThreads => (NeedKind.PullRequest, OwnAttentionScore),
                 _ => (NeedKind.PullRequest, OwnOtherScore),
             };
-            items.Add(new NeedItem("pr:" + pr.Id, kind, Title(pr), action.Label + ": " + action.Reason, action.Tone, score + AgeBonus(pr.UpdatedAt, now), PrId: pr.Id));
+            items.Add(new NeedItem("pr:" + pr.Id, kind, Title(pr), Reason(action, pr, now), action.Tone, score + AgeBonus(pr.UpdatedAt, now), PrId: pr.Id));
         }
 
+        // Review requests: the first few one by one, the rest as one row. Bots rank below people.
+        var reviews = new List<(NeedItem Item, bool Bot)>();
         foreach (var pr in snapshot.Reviews.Where(p => !p.IsDraft))
         {
             snapshot.ReviewInfos.TryGetValue(pr.Id, out var info);
             var action = NextAction.For(pr, info);
             if (!action.IsActionable) continue;
-            var score = action.Kind == NextActionKind.ReReview ? ReReviewScore : ReviewScore + (info?.RequestedDirectly == true ? 5 : 0);
-            items.Add(new NeedItem("review:" + pr.Id, NeedKind.Review, Title(pr), action.Label + ": " + action.Reason, action.Tone, score + AgeBonus(pr.UpdatedAt, now), PrId: pr.Id));
+            var bot = IsBot(pr.Author);
+            var score = bot ? BotReviewScore
+                : action.Kind == NextActionKind.ReReview ? ReReviewScore
+                : ReviewScore + (info?.RequestedDirectly == true ? 5 : 0);
+            reviews.Add((new NeedItem("review:" + pr.Id, NeedKind.Review, Title(pr), Reason(action, pr, now), action.Tone,
+                score + (bot ? 0 : AgeBonus(pr.UpdatedAt, now)), PrId: pr.Id), bot));
+        }
+
+        var ranked = reviews.OrderByDescending(r => r.Item.Score).ThenBy(r => r.Item.Key, StringComparer.Ordinal).ToList();
+        items.AddRange(ranked.Take(MaxReviews).Select(r => r.Item));
+        var rest = ranked.Skip(MaxReviews).ToList();
+        if (rest.Count > 0)
+        {
+            var bots = rest.Count(r => r.Bot);
+            items.Add(new NeedItem("review:backlog", NeedKind.ReviewBacklog,
+                rest.Count + (rest.Count == 1 ? " more review request" : " more review requests"),
+                bots > 0 ? "Open the review queue" + " (" + bots + (bots == 1 ? " is from a bot)" : " are from bots)") : "Open the review queue",
+                Tone.Accent, BacklogScore));
         }
 
         if (signals.Linear is { } linear)
@@ -113,9 +139,24 @@ public static class NeedsYouQueue
         NeedKind.DeployFailed => "Deploy",
         NeedKind.ReadyToMerge => "Merge",
         NeedKind.Review => "Review",
+        NeedKind.ReviewBacklog => "Reviews",
         NeedKind.LinearSync => "Linear",
         _ => "Your PR",
     };
+
+    /// <summary>True for dependabot, renovate and other GitHub apps ("name[bot]").</summary>
+    public static bool IsBot(string? author) =>
+        !string.IsNullOrEmpty(author)
+        && (author.EndsWith("[bot]", StringComparison.OrdinalIgnoreCase)
+            || author.Contains("dependabot", StringComparison.OrdinalIgnoreCase)
+            || author.Contains("renovate", StringComparison.OrdinalIgnoreCase));
+
+    /// <summary>What to do, and how long it has waited when that is a few days or more. The label already says what it is, so the long reason is left out.</summary>
+    private static string Reason(NextAction action, PullRequest pr, DateTimeOffset now)
+    {
+        var days = (int)Math.Floor((now - pr.UpdatedAt).TotalDays);
+        return days >= 3 ? action.Label + " · last activity " + days.ToString(CultureInfo.InvariantCulture) + " days ago" : action.Label;
+    }
 
     private static string Title(PullRequest pr) => pr.Repo + "#" + pr.Number.ToString(CultureInfo.InvariantCulture) + " " + pr.Title;
 }

@@ -49,7 +49,7 @@ public class NeedsYouQueueTests
     }
 
     [Fact]
-    public void Own_pull_requests_rank_blocked_then_feedback_then_merge()
+    public void Own_pull_requests_rank_blocked_then_merge_then_feedback()
     {
         var snap = Snap(new[]
         {
@@ -62,8 +62,8 @@ public class NeedsYouQueueTests
         var ids = NeedsYouQueue.Build(snap, null, Now).Select(i => i.PrId).ToList();
 
         Assert.Equal(new[] { "ci", "conflict" }.OrderBy(x => x).ToList(), ids.Take(2).OrderBy(x => x).ToList());
-        Assert.Equal("changes", ids[2]);
-        Assert.Equal("merge", ids[3]);
+        Assert.Equal("merge", ids[2]);
+        Assert.Equal("changes", ids[3]);
     }
 
     [Fact]
@@ -131,4 +131,75 @@ public class NeedsYouQueueTests
     [InlineData(500, 10)]
     public void The_age_bonus_is_a_point_a_day_between_zero_and_ten(int days, int expected) =>
         Assert.Equal(expected, NeedsYouQueue.AgeBonus(Now.AddDays(-days), Now));
+
+    // ---- long review queues, bots, wording
+
+    private static PullRequest Req(string id, string author = "alice", int updatedMinutes = 0) =>
+        N.Pr(id, "acme/api", 1, PrRole.ReviewRequested, ReviewDecision.None, CiState.Success, MergeState.Mergeable, 0, false, updatedMinutes, author);
+
+    [Fact]
+    public void Only_three_review_requests_are_listed_and_the_rest_are_one_summary_row()
+    {
+        var reviews = Enumerable.Range(1, 10).Select(i => Req("r" + i)).ToList();
+
+        var queue = NeedsYouQueue.Build(Snap(null, reviews), null, Now);
+
+        Assert.Equal(NeedsYouQueue.MaxReviews, queue.Count(i => i.Kind == NeedKind.Review));
+        var backlog = Assert.Single(queue, i => i.Kind == NeedKind.ReviewBacklog);
+        Assert.Equal("7 more review requests", backlog.Title);
+        Assert.Null(backlog.PrId);
+    }
+
+    [Fact]
+    public void A_short_review_queue_has_no_summary_row()
+    {
+        var queue = NeedsYouQueue.Build(Snap(null, new[] { Req("a"), Req("b") }), null, Now);
+
+        Assert.DoesNotContain(queue, i => i.Kind == NeedKind.ReviewBacklog);
+        Assert.Equal(2, queue.Count);
+    }
+
+    [Fact]
+    public void Bots_rank_below_people_and_end_up_in_the_summary_row_first()
+    {
+        var reviews = new[]
+        {
+            Req("bot1", "dependabot[bot]"), Req("bot2", "renovate"), Req("p1", "alice"), Req("p2", "bob"), Req("p3", "carol"), Req("p4", "dave"),
+        };
+
+        var queue = NeedsYouQueue.Build(Snap(null, reviews), null, Now);
+
+        Assert.DoesNotContain(queue, i => i.PrId is "bot1" or "bot2");
+        var backlog = Assert.Single(queue, i => i.Kind == NeedKind.ReviewBacklog);
+        Assert.Equal("3 more review requests", backlog.Title);
+        Assert.Contains("2 are from bots", backlog.Reason);
+    }
+
+    [Theory]
+    [InlineData("dependabot[bot]", true)]
+    [InlineData("Dependabot", true)]
+    [InlineData("renovate-bot", true)]
+    [InlineData("github-actions[bot]", true)]
+    [InlineData("alice", false)]
+    [InlineData("", false)]
+    [InlineData(null, false)]
+    public void Bots_are_told_from_people(string? author, bool expected) => Assert.Equal(expected, NeedsYouQueue.IsBot(author));
+
+    [Fact]
+    public void A_pull_request_ready_to_merge_ranks_above_a_review_request()
+    {
+        var queue = NeedsYouQueue.Build(Snap(new[] { Fresh("m", ReviewDecision.Approved, CiState.Success) }, new[] { Req("r") }), null, Now);
+
+        Assert.Equal(new[] { "m", "r" }, queue.Select(i => i.PrId).ToArray());
+    }
+
+    [Fact]
+    public void The_reason_is_the_short_label_and_how_long_it_has_waited()
+    {
+        var fresh = NeedsYouQueue.Build(Snap(new[] { Fresh("a", ci: CiState.Failure, updatedMinutes: -60) }), null, Now).Single();
+        var old = NeedsYouQueue.Build(Snap(new[] { Fresh("a", ci: CiState.Failure, updatedMinutes: -60 * 24 * 12) }), null, Now).Single();
+
+        Assert.Equal("Fix failing CI", fresh.Reason);
+        Assert.Equal("Fix failing CI · last activity 12 days ago", old.Reason);
+    }
 }
