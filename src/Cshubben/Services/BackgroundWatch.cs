@@ -89,6 +89,7 @@ static class BackgroundWatch
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             var activities = await data.GetDriftAsync(repos, timeout.Token).ConfigureAwait(false);
             var state = WatchSources.FromDrift(DriftReport.Build(activities, DateTimeOffset.UtcNow));
+            WatchSignals.SetRepos(state);
             var events = WatchDiff.Drift(_driftBefore, state);
             _driftBefore = state;
             NotificationsHub.OnExtra(events, settings);
@@ -119,6 +120,7 @@ static class BackgroundWatch
             if (!string.Equals(_errorsKey, key, StringComparison.Ordinal)) _errorsBefore = null;
             _errorsKey = key;
 
+            WatchSignals.SetSpikes(state);
             var events = WatchDiff.Errors(_errorsBefore, state);
             _errorsBefore = state;
             if (events.Count > 0 && settings.Errors.AutoTriage) events = await AddTriageAsync(events, snapshot, source, key, settings, services).ConfigureAwait(false);
@@ -175,6 +177,7 @@ static class BackgroundWatch
             var board = await data.LoadAsync(snapshot, timeout.Token).ConfigureAwait(false);
             PageCaches.Linear.Set(PageKeys.Linear(snapshot.Viewer, false), board);
             var state = WatchSources.FromLinear(board.Issues, board.RecentlyDone, board.Prs);
+            WatchSignals.SetLinear(state);
             var events = WatchDiff.Linear(_linearBefore, state);
             _linearBefore = state;
             NotificationsHub.OnExtra(events, settings);
