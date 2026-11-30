@@ -3,14 +3,9 @@ using System.Text;
 using System.Text.Json;
 using System.Text.RegularExpressions;
 using Cshubben.Core.Shared;
+using static Cshubben.Core.Shared.ToolArgs;
 
 namespace Cshubben.Core.Features.Errors;
-
-/// <summary>A file read from a repository.</summary>
-public sealed record RepoFile(string Path, string Text);
-
-/// <summary>One entry of a repository folder.</summary>
-public sealed record RepoEntry(string Name, bool IsDirectory);
 
 /// <summary>One changed file in a comparison. <paramref name="Patch"/> is null for binary or very large files.</summary>
 public sealed record CompareFile(string Path, string Status, int Additions, int Deletions, string? Patch);
@@ -50,7 +45,7 @@ public interface IErrorToolBackend
     Task<RepoFile?> ReadFileAsync(string repo, string path, string reference, CancellationToken cancellationToken);
 
     /// <summary>The entries of a folder; null when it is not there or cannot be read.</summary>
-    Task<IReadOnlyList<RepoEntry>?> ListFilesAsync(string repo, string path, string reference, CancellationToken cancellationToken);
+    Task<IReadOnlyList<RepoTreeEntry>?> ListFilesAsync(string repo, string path, string reference, CancellationToken cancellationToken);
 
     /// <summary>The comparison of two commits; null when it cannot be made.</summary>
     Task<RepoCompare?> CompareAsync(string repo, string baseRef, string headRef, CancellationToken cancellationToken);
@@ -59,22 +54,13 @@ public interface IErrorToolBackend
     Task<IReadOnlyList<string>> SearchCodeAsync(string repo, string query, CancellationToken cancellationToken);
 }
 
-/// <summary>A tool Claude may call: its name, what it does and the JSON schema of its arguments.</summary>
-public sealed record ToolDefinition(string Name, string Description, string InputSchema);
-
-/// <summary>The answer of a tool call. Errors are told to Claude as text so it can carry on without the lookup.</summary>
-public sealed record ToolResult(string Text, bool IsError);
-
-/// <summary>One lookup Claude made, for the line under the answer.</summary>
-public sealed record ToolCallRecord(string Tool, string Summary, int Chars, bool IsError);
-
 /// <summary>
 /// The lookups Claude may make while it analyses an error: what an application logged around a moment (also other bound
 /// applications), a file at a commit, what changed between two commits, and where a name is used. Reads only, and only the
 /// repositories and applications bound in the settings. Every answer is cut, log text is redacted, and the number of lookups is
 /// limited, so a run cannot read without bounds. Pure apart from the backend, so every rule is tested.
 /// </summary>
-public sealed class ErrorToolSet
+public sealed class ErrorToolSet : IMcpToolSet
 {
     public const string ServerName = "cshubben";
 
@@ -87,8 +73,6 @@ public sealed class ErrorToolSet
     /// <summary>The most characters of all answers together.</summary>
     public const int MaxTotalChars = 60_000;
 
-    private const int MaxFileLines = 400;
-    private const int DefaultFileLines = 200;
     private const int MaxPatchChars = 8_000;
     private const int MaxCommits = 30;
     private const int MaxFiles = 60;
@@ -98,9 +82,7 @@ public sealed class ErrorToolSet
     private static readonly Regex RefPattern = new(@"^[A-Za-z0-9._/\-]{1,100}$", RegexOptions.CultureInvariant);
 
     private readonly IErrorToolBackend _backend;
-    private readonly object _gate = new();
-    private readonly List<ToolCallRecord> _calls = new();
-    private int _totalChars;
+    private readonly ToolLedger _ledger = new(MaxCalls, MaxResultChars, MaxTotalChars);
 
     public ErrorToolSet(IErrorToolBackend backend)
     {
@@ -109,13 +91,9 @@ public sealed class ErrorToolSet
     }
 
     /// <summary>The lookups made so far, in order.</summary>
-    public IReadOnlyList<ToolCallRecord> Calls
-    {
-        get
-        {
-            lock (_gate) return _calls.ToList();
-        }
-    }
+    public IReadOnlyList<ToolCallRecord> Calls => _ledger.Calls;
+
+    IReadOnlyList<ToolDefinition> IMcpToolSet.Tools => Definitions;
 
     public static IReadOnlyList<ToolDefinition> Definitions { get; } = new[]
     {
@@ -185,16 +163,7 @@ public sealed class ErrorToolSet
 
     public async Task<ToolResult> CallAsync(string name, JsonElement arguments, CancellationToken cancellationToken)
     {
-        string? refused = null;
-        lock (_gate)
-        {
-            if (_calls.Count >= MaxCalls)
-                refused = "The lookup budget is used up (" + MaxCalls + " lookups). Answer with what you have and say what is still open.";
-            else if (_totalChars >= MaxTotalChars)
-                refused = "The lookups have returned as much text as is allowed. Answer with what you have and say what is still open.";
-        }
-
-        if (refused is not null) return Record(name, name, new ToolResult(refused, true));
+        if (_ledger.Refusal() is { } refused) return _ledger.Record(name, name, new ToolResult(refused, true));
 
         ToolResult result;
         var summary = name;
@@ -215,7 +184,7 @@ public sealed class ErrorToolSet
             result = new ToolResult("The lookup failed: " + Cut(LogRedactor.Redact(ex.Message), 300) + " Carry on without it and say what that leaves open.", true);
         }
 
-        return Record(name, summary, result);
+        return _ledger.Record(name, summary, result);
     }
 
     // ---- get_log_lines ----
@@ -305,21 +274,7 @@ public sealed class ErrorToolSet
                 + ". Paths in stack traces often lack a leading src/. Use list_files or search_code to find the path."), summary);
         }
 
-        var all = file.Text.Replace("\r\n", "\n", StringComparison.Ordinal).Split('\n');
-        var start = Int(args, "start_line", 1, 1, Math.Max(1, all.Length));
-        var end = Int(args, "end_line", start + DefaultFileLines - 1, start, int.MaxValue);
-        end = Math.Min(Math.Min(end, start + MaxFileLines - 1), all.Length);
-
-        var width = end.ToString(CultureInfo.InvariantCulture).Length;
-        var sb = new StringBuilder();
-        sb.Append(file.Path).Append(" at ").Append(label).Append(" (").Append(repo).Append("), lines ")
-            .Append(start.ToString(CultureInfo.InvariantCulture)).Append('-').Append(end.ToString(CultureInfo.InvariantCulture))
-            .Append(" of ").Append(all.Length.ToString(CultureInfo.InvariantCulture)).Append(":\n");
-        for (var i = start; i <= end; i++)
-            sb.Append(i.ToString(CultureInfo.InvariantCulture).PadLeft(width)).Append(" | ").Append(all[i - 1]).Append('\n');
-        if (end < all.Length) sb.Append("(").Append((all.Length - end).ToString(CultureInfo.InvariantCulture)).Append(" more lines; ask with start_line.)\n");
-
-        return (new ToolResult(sb.ToString(), false), summary);
+        return (new ToolResult(Numbered(file, label, repo, args), false), summary);
     }
 
     private async Task<(ToolResult, string)> ListAsync(JsonElement args, CancellationToken ct)
@@ -412,18 +367,6 @@ public sealed class ErrorToolSet
 
     // ---- shared ----
 
-    private ToolResult Record(string tool, string summary, ToolResult result)
-    {
-        var text = result.Text.Length <= MaxResultChars ? result.Text : result.Text[..MaxResultChars] + "\n[cut]";
-        lock (_gate)
-        {
-            _totalChars += text.Length;
-            _calls.Add(new ToolCallRecord(tool, summary, text.Length, result.IsError));
-        }
-
-        return result with { Text = text };
-    }
-
     private bool TryRepo(JsonElement args, out string repo, out string error)
     {
         var asked = Str(args, "repo") ?? _backend.Repo;
@@ -485,32 +428,7 @@ public sealed class ErrorToolSet
         return true;
     }
 
-    /// <summary>The path with forward slashes and no leading slash; null when it tries to leave the repository.</summary>
-    private static string? CleanPath(string? path)
-    {
-        if (path is null) return null;
-        var parts = path.Replace('\\', '/').Split('/', StringSplitOptions.RemoveEmptyEntries);
-        if (parts.Any(p => p == ".." || p == ".")) return null;
-        var clean = string.Join("/", parts);
-        return clean.Length <= 300 ? clean : null;
-    }
-
     private static ToolResult Fail(string message) => new(message, true);
-
-    private static string? Str(JsonElement args, string name)
-    {
-        var value = JsonRead.Str(args, name)?.Trim();
-        return string.IsNullOrEmpty(value) ? null : value;
-    }
-
-    private static int Int(JsonElement args, string name, int fallback, int min, int max)
-    {
-        if (args.ValueKind == JsonValueKind.Object && args.TryGetProperty(name, out var v) && v.ValueKind == JsonValueKind.Number && v.TryGetInt64(out var n))
-            return (int)Math.Clamp(n, min, max);
-        return Math.Clamp(fallback, min, max);
-    }
-
-    private static string Cut(string text, int max) => text.Length <= max ? text : text[..(max - 1)] + "…";
 
     private static string Short(string sha) => sha.Length > 7 ? sha[..7] : sha;
 

@@ -1,6 +1,7 @@
 using System.Globalization;
 using Cshubben.Core.Features.Claude;
 using Cshubben.Core.Features.Notes;
+using Cshubben.Services;
 using Cshubben.Core.Logic;
 using Cshubben.Core.Model;
 using Cshubben.Ui.Pages;
@@ -15,7 +16,7 @@ namespace Cshubben.Ui.Assist;
 sealed record ClaudePanelProps(PullRequest Pr);
 
 /// <summary>What the panel last did. Result is null while nothing was asked yet.</summary>
-sealed record ClaudeRun(bool Running, ClaudePreset Preset, ClaudeResult? Result, bool NoDiff)
+sealed record ClaudeRun(bool Running, ClaudePreset Preset, ClaudeResult? Result, bool NoDiff, string? Basis = null, string? Lookups = null)
 {
     public static readonly ClaudeRun Idle = new(false, ClaudePreset.Summarize, null, false);
 }
@@ -42,6 +43,8 @@ sealed class ClaudePanel : Component<ClaudePanelProps>
         {
             ClaudeResult result;
             var noDiff = false;
+            string? basis = null;
+            string? lookups = null;
             try
             {
                 var diff = "";
@@ -55,15 +58,51 @@ sealed class ClaudePanel : Component<ClaudePanelProps>
                 }
 
                 noDiff = string.IsNullOrWhiteSpace(diff);
-                var request = ClaudePresets.Build(preset, pr, diff, text);
-                result = await claude.RunAsync(request, CancellationToken.None);
+
+                // Threads, commits, CI failures, linked issues and repository rules, and the lookup tools. Extra: without them it still runs.
+                PrAssistSession? session = null;
+                try
+                {
+                    session = await IntegrationServices.PrAssist.OpenAsync(pr, CancellationToken.None);
+                }
+                catch (Exception ex) when (ex is not OperationCanceledException)
+                {
+                    session = null;
+                }
+
+                basis = session?.Context.Describe();
+                var request = ClaudePresets.Build(preset, pr, diff, text, session?.Context);
+
+                PrToolSet? tools = null;
+                McpToolHost? host = null;
+                if (session is not null && preset != ClaudePreset.Summarize && !claude.IsDemo)
+                {
+                    tools = new PrToolSet(session.Backend);
+                    host = McpToolHost.TryStart(tools, PrToolSet.ServerName, PrToolSet.QualifiedNames, PrToolSet.MaxCalls + 3);
+                    if (host is not null)
+                    {
+                        var withTools = Prompts.WithPrTools(new PromptPair(request.SystemPrompt, request.UserPrompt));
+                        request = request with { SystemPrompt = withTools.SystemPrompt, Tools = host.Access, Timeout = ClaudeRequest.ReviewTimeout };
+                    }
+                }
+
+                try
+                {
+                    result = await claude.RunAsync(request, CancellationToken.None);
+                }
+                finally
+                {
+                    host?.Dispose();
+                }
+
+                lookups = tools is null ? null : PrToolSet.Describe(tools.Calls);
             }
             catch (Exception ex)
             {
                 result = ClaudeResult.Fail(ClaudeErrorKind.Failed, ex.Message, "", TimeSpan.Zero);
             }
 
-            setRun(new ClaudeRun(false, preset, result, noDiff));
+            setRun(new ClaudeRun(false, preset, result, noDiff, basis, lookups));
         }
 
         void Start(ClaudePreset preset)
@@ -159,6 +198,8 @@ sealed class ClaudePanel : Component<ClaudePanelProps>
         return VStack(8,
             Border(Kit.Md(res.Text)).Padding(12).CornerRadius(6).Background(Theme.SubtleFill),
             noDiff,
+            run.Basis is { Length: > 0 } basis ? Kit.Muted(basis).TextWrapping() : null,
+            run.Lookups is { Length: > 0 } lookups ? Kit.Muted(lookups).TextWrapping() : null,
             Kit.Muted(string.Join(" · ", meta)),
             FlexRow(
                 Button("✎ Save to notes", save).SubtleButton().AutomationName("Save answer to notes"),

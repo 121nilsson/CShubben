@@ -72,12 +72,12 @@ sealed class ErrorToolBackend : IErrorToolBackend
         return null;
     }
 
-    public async Task<IReadOnlyList<RepoEntry>?> ListFilesAsync(string repo, string path, string reference, CancellationToken cancellationToken)
+    public async Task<IReadOnlyList<RepoTreeEntry>?> ListFilesAsync(string repo, string path, string reference, CancellationToken cancellationToken)
     {
         var answer = await GetAsync(ContentsUrl(repo, path, reference), cancellationToken).ConfigureAwait(false);
         if (answer is not { ValueKind: JsonValueKind.Array } items) return null;
         return items.EnumerateArray()
-            .Select(e => new RepoEntry(JsonRead.Str(e, "name") ?? "", JsonRead.Str(e, "type") == "dir"))
+            .Select(e => new RepoTreeEntry(JsonRead.Str(e, "name") ?? "", JsonRead.Str(e, "type") == "dir"))
             .Where(e => e.Name.Length > 0)
             .ToList();
     }

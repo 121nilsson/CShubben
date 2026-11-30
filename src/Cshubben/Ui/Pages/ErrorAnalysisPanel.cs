@@ -110,7 +110,7 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                 var prompt = ErrorPrompts.Analyze(app.App, group, context, DateTimeOffset.UtcNow, evidence);
                 // Lookup tools: a loopback server of this app, so every answer is redacted and cut before Claude sees it.
                 ErrorToolSet? tools = null;
-                ErrorToolHost? host = null;
+                McpToolHost? host = null;
                 var request = new ClaudeRequest(prompt.SystemPrompt, prompt.UserPrompt) { Feature = ClaudeFeature.ErrorAnalysis };
                 if (!claude.IsDemo && ErrorsServices.SourceFor(services, errors) is { } resolved && group.Samples is { Count: > 0 } found)
                 {
@@ -120,7 +120,7 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                         resolved.Source, services.GitHub?.Rest, app.App, errors.Bindings.Select(b => b.App).ToList(), found[0].At,
                         repo, repos, context?.Deployed?.Sha, context?.DefaultBranch ?? "main");
                     tools = new ErrorToolSet(backend);
-                    host = ErrorToolHost.TryStart(tools);
+                    host = McpToolHost.TryStart(tools, ErrorToolSet.ServerName, ErrorToolSet.QualifiedNames, ErrorToolSet.MaxCalls + 3);
                     if (host is not null)
                     {
                         prompt = ErrorPrompts.WithTools(prompt);
