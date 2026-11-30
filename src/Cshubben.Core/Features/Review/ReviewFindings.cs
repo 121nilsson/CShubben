@@ -44,7 +44,8 @@ public static class FindingsPrompts
         + "\"title\": \"at most 80 characters\", \"body\": \"one to four sentences\", \"quote\": \"the line\"}]}. At most " + MaxFindings + " findings, the most serious first. "
         + "If part of the diff was left out you are told which files: do not comment on files you did not see.";
 
-    public static FindingsPrompt Build(string title, string? description, IReadOnlyList<DiffFile> files)
+    /// <param name="examples">Earlier findings the engineer acted on in this repository (see <see cref="FindingOutcomeStore.Examples"/>), to calibrate what is worth raising.</param>
+    public static FindingsPrompt Build(string title, string? description, IReadOnlyList<DiffFile> files, FindingExamples? examples = null)
     {
         ArgumentNullException.ThrowIfNull(files);
 
@@ -54,6 +55,14 @@ public static class FindingsPrompts
         {
             var text = description.Trim();
             sb.Append("Description:\n").Append(text.Length <= MaxDescriptionChars ? text : text[..MaxDescriptionChars] + "\n[the description is cut]").Append('\n');
+        }
+
+        if (examples is { } past && (past.Added.Count > 0 || past.Dismissed.Count > 0))
+        {
+            sb.Append("\n--- Earlier findings of yours in this repository (about other changes; for calibration only) ---\n");
+            foreach (var e in past.Added) sb.Append("USED (became a review comment): [").Append(FindingText.Label(e.Severity)).Append("] ").Append(Flat(e.Title, 140)).Append('\n');
+            foreach (var e in past.Dismissed) sb.Append("DISMISSED (not useful): [").Append(FindingText.Label(e.Severity)).Append("] ").Append(Flat(e.Title, 140)).Append('\n');
+            sb.Append("Raise the kind of point that was used; do not raise the kind that was dismissed unless this change makes it clearly serious.\n");
         }
 
         var skipped = new List<string>();
@@ -359,4 +368,104 @@ public static class FindingText
     /// <summary>"src/Foo.cs:12" (old side: "src/Foo.cs:12 (old)").</summary>
     public static string Where(ReviewFinding finding) =>
         finding.Path + ":" + finding.Line.ToString(CultureInfo.InvariantCulture) + (finding.Side == DiffSide.Left ? " (old)" : "");
+}
+
+/// <summary>What the engineer did with one finding: made it a review comment, or dismissed it.</summary>
+public sealed record FindingOutcome(string Repo, FindingSeverity Severity, string Title, bool Added, DateTimeOffset At);
+
+/// <summary>Earlier findings in one repository, split by what happened to them. Titles only: no code and no PR text.</summary>
+public sealed record FindingExamples(IReadOnlyList<FindingOutcome> Added, IReadOnlyList<FindingOutcome> Dismissed);
+
+/// <summary>
+/// What happened to Claude's findings, kept in one JSON file (newest <see cref="MaxRecords"/>). The next review in the same repository gets a few
+/// of them as examples, so it learns what this engineer finds worth a comment. Tolerant of a missing or damaged file; a store without a path
+/// lives in memory (the demo). A failed write is reported to the caller.
+/// </summary>
+public sealed class FindingOutcomeStore
+{
+    public const int MaxRecords = 300;
+
+    private static readonly JsonSerializerOptions Json = new()
+    {
+        WriteIndented = true,
+        PropertyNamingPolicy = JsonNamingPolicy.CamelCase,
+        Converters = { new System.Text.Json.Serialization.JsonStringEnumConverter() },
+    };
+
+    private readonly string? _path;
+    private readonly object _gate = new();
+    private List<FindingOutcome>? _records;
+
+    public FindingOutcomeStore(string? path) => _path = path;
+
+    public static string DefaultPath(string dataDirectory) => Path.Combine(dataDirectory, "finding-outcomes.json");
+
+    public void Record(FindingOutcome outcome)
+    {
+        ArgumentNullException.ThrowIfNull(outcome);
+        lock (_gate)
+        {
+            var list = Load();
+            list.Add(outcome);
+            if (list.Count > MaxRecords) list.RemoveRange(0, list.Count - MaxRecords);
+            Save(list);
+        }
+    }
+
+    /// <summary>Up to <paramref name="max"/> used and <paramref name="max"/> dismissed findings of the repository, newest first.</summary>
+    public FindingExamples Examples(string repo, int max = 3)
+    {
+        lock (_gate)
+        {
+            var list = Load().Where(o => string.Equals(o.Repo, repo, StringComparison.OrdinalIgnoreCase)).OrderByDescending(o => o.At).ToList();
+            return new FindingExamples(list.Where(o => o.Added).Take(max).ToList(), list.Where(o => !o.Added).Take(max).ToList());
+        }
+    }
+
+    /// <summary>How many findings were used and how many dismissed, over all repositories.</summary>
+    public (int Added, int Dismissed) Counts()
+    {
+        lock (_gate)
+        {
+            var list = Load();
+            return (list.Count(o => o.Added), list.Count(o => !o.Added));
+        }
+    }
+
+    private List<FindingOutcome> Load()
+    {
+        if (_records is not null) return _records;
+        _records = new List<FindingOutcome>();
+        if (_path is null) return _records;
+        try
+        {
+            if (File.Exists(_path))
+                _records = JsonSerializer.Deserialize<List<FindingOutcome>>(File.ReadAllText(_path), Json)?.Where(o => o is not null && o.Repo is not null && o.Title is not null).ToList() ?? new();
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException or JsonException or NotSupportedException)
+        {
+            _records = new List<FindingOutcome>();
+        }
+
+        return _records;
+    }
+
+    private void Save(List<FindingOutcome> list)
+    {
+        if (_path is null) return;
+        var folder = Path.GetDirectoryName(_path);
+        if (!string.IsNullOrEmpty(folder)) Directory.CreateDirectory(folder);
+        var text = JsonSerializer.Serialize(list, Json);
+        var temp = _path + ".tmp";
+        File.WriteAllText(temp, text);
+        try
+        {
+            File.Move(temp, _path, overwrite: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            File.WriteAllText(_path, text);
+            try { File.Delete(temp); } catch (Exception) { /* a leftover temp file is harmless */ }
+        }
+    }
 }
