@@ -29,16 +29,20 @@ Nothing here has been proven against a real account unless it says so: see "Not 
   published to the `ci-screenshots` branch. ARM64 only on manual runs and tags. `release.yml` (tags `v*`), `live-smoke.yml` (manual, see below).
 
 ## Pages (all exist)
-Overview · Feed · My PRs · Review queue · Code review · Drift · Errors (optional) · Linear · Notes · Stats · Claude · Settings.
+Overview · Feed · Notifications · My PRs · Review queue · Code review · Drift · Errors (optional) · Linear · Notes · Stats · Claude · Settings.
 Command palette (Ctrl+K), keyboard shortcut help, responsive icon rail, tray, autostart, toasts.
 
+
+### Notifications page (`Features/Notifications/NotificationHistory.cs`, `Ui/Pages/NotificationsPage.cs`)
+Every toast that was shown is also kept (`NotificationHistoryStore`, `notification-history.json`, newest 200, with when you last looked), so one that was dismissed or missed while the desktop was locked can be read again. The page lists them newest first grouped by day (Today, Yesterday, date), a dot marks those that arrived since the last visit, a row does what a click on the toast did (opens the PR, or the Errors page on that application), and Clear empties the list. The sidebar badge counts the unread ones. Demo: memory only, with four samples. Not built: filtering, muting a kind from a row.
 ### Overview "Do next" queue (`Composition/NeedsYouQueue.cs`, `Ui/Pages/QueueCard.cs`, `Services/WatchSignals.cs`)
 One ranked list above the tiles: main red (100), error spike (95), failed deploy (90), your own PR that is blocked by CI or conflicts (80), a re-review (70), feedback
 or open threads on your PR (65), a review request (60, +5 when requested from you personally), ready to merge (67), other own-PR steps (45), Linear out of sync (35);
 each PR item gains a point per day it has waited, at most 10. Only 3 review requests are listed one by one; the rest are one "N more review requests" row (bots such as dependabot and renovate rank below people, so they end up there). A reason is the short action label plus "last activity N days ago" from 3 days. The top 6 are shown; a row opens the PR, or the Drift, Errors (on that application) or Linear page.
 Drift, spike and Linear items come from what `BackgroundWatch` last saw (`WatchSignals`), so they exist only with notifications on and after a check has run (every 3-5 min,
-shown at the next refresh); the demo shows a sample. Pure ranking, covered by tests. **Later** on a row hides it until tomorrow 08:00 local (`QueueSnoozeStore`, `queue-snoozes.json`; it comes back by itself or from "Show" under the list; memory only in the demo). The Claude briefing gets the non-PR items (main red, failed deploy, spike, Linear) as an "Outside pull requests" section (`NeedsYouBriefing`), so a spike can lead the briefing. Not built: a badge on the sidebar, snoozing for a chosen time.
+shown at the next refresh); the demo shows a sample. Pure ranking, covered by tests. **Later** on a row hides it until tomorrow 08:00 local (`QueueSnoozeStore`, `queue-snoozes.json`; it comes back by itself or from "Show" under the list; memory only in the demo). The Claude briefing gets the non-PR items (main red, failed deploy, spike, Linear) as an "Outside pull requests" section (`NeedsYouBriefing`), so a spike can lead the briefing. The sidebar badge on Overview is the number of rows in this queue (snoozed ones left out), red when something in it is broken for others (`PageRegistry.OverviewBadge`). Not built: snoozing for a chosen time.
 
+### Favourite people (`Features/Settings/FavoritePeople.cs`, `Services/Favorites.cs`, `Ui/Avatars.cs`)`AppSettings.FavoritePeople` holds GitHub logins (validated, case-insensitive, sorted, at most 60). Their avatar gets a thick accent ring everywhere an avatar is shown (review queue, My PRs, feed, inspector) and a ★ before their name in the PR rows. Add them in Settings, People (a login or a github.com address), or press the star next to the author in the inspector. The demo favours two reviewers so the screenshots show it. Not built: sorting favourites first, a notification only for favourites, a favourites filter.
 ### Inspector (right panel for a PR, full page with Back below 900 px)
 Header → status strip → **NEXT STEP** card → quick actions (Approve / Request changes, Ask Claude, Linear issue, Save to notes, GitHub, copy link / Markdown)
 → tabs **Overview · Comments · Files · Pipeline**. Comments (conversation) and Pipeline (timeline, logs, merge with two-step confirm) are built.
@@ -57,10 +61,10 @@ but not sent) and answers with one JSON object (`summary`, up to 12 `findings` w
 checks each finding against the diff: the quote must be on the line it names, on that side; a line number that is a little off is moved to the line that has the
 quote (the nearest when several do and one is clearly nearest); a quote that is nowhere in the file, a file that is not in the diff or a quote under 4 characters
 drops the finding, and the panel lists what was dropped and why. Each surviving finding has **Add as comment** (a draft in the pending review, editable, posted only
-on submit), **Go to line** and **Dismiss**. Uses `ClaudeFeature.Review` for model and effort; no tools. Not verified with a real review: answer quality, cost,
+on submit), **Go to line** and **Dismiss**. Uses `ClaudeFeature.Review` for model and effort. Like "Ask Claude" it also gets the PR context (`PrContext`: review threads, failing checks, linked issues, repository rules, commits; `Prompts.WithPrContext`) and the PR lookup tools (`PrTools` through `McpToolHost`, with `ToolStatus` under the panel saying whether they worked). What you do with a finding is kept (`FindingOutcomeStore`, `finding-outcomes.json`: used as a comment or dismissed, titles only) and up to 3 of each for the same repository go into the next review prompt as calibration; the panel shows the totals. Not verified with a real review: answer quality, cost,
 how often the quote check drops a good finding.
-Not built: markdown preview and @mentions in the composer, a risk-ordered file list, the PR context and lookup tools (`PrContext`, `PrTools`) in this review (the
-inspector's "Ask Claude" and "Draft review" have them), a key for the Claude review, a single always-visible "next unresolved thread / unviewed file" button
+Not built: markdown preview and @mentions in the composer, a risk-ordered file list, a way to see or clear the kept outcomes (
+the file is plain JSON), a key for the Claude review, a single always-visible "next unresolved thread / unviewed file" button
 (`NextUnviewedFile` exists in `ReviewSession`).
 Every view should keep "Open on GitHub" one click away.
 
@@ -158,7 +162,6 @@ No real token existed in the sandbox, so none of these have been seen working:
 ## Next (suggested order)
 1. Run the "Not verified" list against real accounts and fix what breaks.
 2. Errors: a worktree of the deployed commit for deeper analysis, with cost caps.
-3. Review: give the Claude review the PR context and lookup tools, a risk-ordered file list, and a "was it useful?" verdict on findings (like the Errors first look);
-   fill the inspector Files tab (or remove it).
-4. Notification history (bell); a sidebar badge for the Do next count.
+3. Review: a risk-ordered file list; fill the inspector Files tab (or remove it).
+4. Notifications page: filter by kind, mute a kind from a row; the accessibility remainder.
 5. Linear team board and cycle progress; the accessibility remainder.

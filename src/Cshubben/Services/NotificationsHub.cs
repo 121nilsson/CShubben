@@ -128,7 +128,7 @@ static class NotificationsHub
                 if (_engine is null || !Toasts.IsAvailable) return;
 
                 var plan = _engine.Plan(before, snapshot, Effective(settings, Prefs), DateTimeOffset.Now);
-                foreach (var message in plan.Messages) Toasts.Show(message);
+                foreach (var message in plan.Messages) ShowAndKeep(message);
             }
         }
         catch (Exception)
@@ -150,7 +150,7 @@ static class NotificationsHub
             {
                 if (_engine is null || !Toasts.IsAvailable) return;
                 var plan = _engine.PlanEvents(events, Effective(settings, Prefs), DateTimeOffset.Now);
-                foreach (var message in plan.Messages) Toasts.Show(message);
+                foreach (var message in plan.Messages) ShowAndKeep(message);
             }
         }
         catch (Exception)
@@ -214,6 +214,20 @@ static class NotificationsHub
         }
 
         Shell.OpenUrl(url);
+    }
+
+    /// <summary>Shows a toast and keeps it in the history, so it can be read again (Notifications page). A history that cannot be written never stops the toast.</summary>
+    private static void ShowAndKeep(ToastMessage message)
+    {
+        Toasts.Show(message);
+        try
+        {
+            NotificationHistory.Store.Add(message, DateTimeOffset.UtcNow);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Not kept; the toast was shown.
+        }
     }
 
     /// <summary>Shows a sample toast so the user can see what notifications look like. Returns false when toasts are unavailable.</summary>

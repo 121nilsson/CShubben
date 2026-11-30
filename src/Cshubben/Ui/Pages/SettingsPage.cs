@@ -47,6 +47,7 @@ sealed class SettingsPage : Component<PageContext>
         var (claudeHasToken, setClaudeHasToken) = UseState(false, true);
         var (claudeTokenInput, setClaudeTokenInput) = UseState("");
         var (repoFilter, setRepoFilter) = UseState("");
+        var (personInput, setPersonInput) = UseState("");
         var (notesDirInput, setNotesDirInput) = UseState(settings.NotesDirectory);
         var (diagReport, setDiagReport) = UseState<DiagnosticReport?>(null, true);
         var (diagRunning, setDiagRunning) = UseState(false, true);
@@ -271,6 +272,33 @@ sealed class SettingsPage : Component<PageContext>
                     Button("Clear", () => Save(settings with { FollowedRepos = Array.Empty<string>() })).SubtleButton())
                 : Empty());
 
+        // ---- People ----
+        var typedPerson = FavoritePeople.Normalize(personInput);
+        void AddPerson()
+        {
+            if (typedPerson is null) return;
+            Save(settings with { FavoritePeople = FavoritePeople.Toggle(settings.FavoritePeople.Where(p => !string.Equals(p, typedPerson, StringComparison.OrdinalIgnoreCase)), typedPerson) });
+            setPersonInput("");
+        }
+
+        var peopleCard = Kit.SettingsCard("People",
+            "Favourite people get a thick ring around their avatar and a star next to their name in the lists, so their pull requests are easy to spot. "
+            + "Add a GitHub login, or open a pull request and press the star next to its author.",
+            FlexRow(
+                TextBox(personInput, setPersonInput, placeholderText: "GitHub login, for example octocat").MinWidth(240).MaxWidth(360)
+                    .AutomationName("GitHub login of a favourite person"),
+                Button("Add", AddPerson).IsEnabled(typedPerson is not null && !FavoritePeople.Contains(settings.FavoritePeople, typedPerson))
+                    .AutomationName("Add the person to your favourites")) with { ColumnGap = 8, AlignItems = FlexAlign.Center },
+            settings.FavoritePeople.Count == 0
+                ? Kit.Muted("No favourite people yet.")
+                : FlexRow(settings.FavoritePeople.Select(p =>
+                    HStack(4,
+                        Avatars.Of(p, 22),
+                        TextBlock(p).VAlign(VerticalAlignment.Center),
+                        Button("✕", () => Save(settings with { FavoritePeople = FavoritePeople.Toggle(settings.FavoritePeople, p) })).SubtleButton()
+                            .AutomationName("Remove " + p + " from your favourites").ToolTip("Remove"))
+                        .Padding(6, 2).WithKey(p)).ToArray()) with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 6 });
+
         // ---- Notifications ----
         var notificationsCard = Kit.SettingsCard("Notifications",
             "Which events raise a desktop notification.",
@@ -351,6 +379,7 @@ sealed class SettingsPage : Component<PageContext>
                 Component<ErrorsSettingsCard, PageContext>(ctx).Margin(0, 0, 0, 12),
                 claudeCard.Margin(0, 0, 0, 12),
                 AppOptions.ReposFirst ? null : reposCard.Margin(0, 0, 0, 12),
+                peopleCard.Margin(0, 0, 0, 12),
                 Kit.SettingsCard("GitHub writes",
                     "Off by default: merging, reviewing, commenting and re-running jobs are only simulated (dry run) until you turn this on.",
                     ToggleSwitch(settings.AllowGitHubWrites, v => Save(settings with { AllowGitHubWrites = v }), "On", "Off", "Allow writes to GitHub"))
