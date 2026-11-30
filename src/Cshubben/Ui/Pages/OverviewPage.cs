@@ -45,7 +45,7 @@ static class OverviewPage
                 Kit.PageHeader("Overview", "What needs you right now"),
                 emptyNote,
                 Border(Component<BriefingCard, BriefingProps>(new BriefingProps(snap, onSelect))).Margin(0, 0, 0, 16),
-                nothingYet && queue.Count == 0 ? Empty() : OverviewQueue.Build(queue, onSelect, go).Margin(0, 0, 0, 16),
+                nothingYet && queue.Count == 0 ? Empty() : QueueCard.Build(queue, onSelect, go).Margin(0, 0, 0, 16),
                 (FlexRow(
                     Tile("Needs you", o.NeedsYou, o.NeedsYou > 0 ? Tone.Warning : Tone.Neutral, "across your PRs and reviews"),
                     Tile("Ready to merge", o.ReadyToMerge.Count, Tone.Success, "approved, green, no conflicts"),

@@ -32,12 +32,12 @@ Nothing here has been proven against a real account unless it says so: see "Not 
 Overview · Feed · My PRs · Review queue · Code review · Drift · Errors (optional) · Linear · Notes · Stats · Claude · Settings.
 Command palette (Ctrl+K), keyboard shortcut help, responsive icon rail, tray, autostart, toasts.
 
-### Overview "Do next" queue (`Composition/NeedsYouQueue.cs`, `Ui/Pages/OverviewQueue.cs`, `Services/WatchSignals.cs`)
+### Overview "Do next" queue (`Composition/NeedsYouQueue.cs`, `Ui/Pages/QueueCard.cs`, `Services/WatchSignals.cs`)
 One ranked list above the tiles: main red (100), error spike (95), failed deploy (90), your own PR that is blocked by CI or conflicts (80), a re-review (70), feedback
 or open threads on your PR (65), a review request (60, +5 when requested from you personally), ready to merge (67), other own-PR steps (45), Linear out of sync (35);
 each PR item gains a point per day it has waited, at most 10. Only 3 review requests are listed one by one; the rest are one "N more review requests" row (bots such as dependabot and renovate rank below people, so they end up there). A reason is the short action label plus "last activity N days ago" from 3 days. The top 6 are shown; a row opens the PR, or the Drift, Errors (on that application) or Linear page.
 Drift, spike and Linear items come from what `BackgroundWatch` last saw (`WatchSignals`), so they exist only with notifications on and after a check has run (every 3-5 min,
-shown at the next refresh); the demo shows a sample. Pure ranking, covered by tests. Not built: snooze or dismiss, the Claude briefing using the same list, a badge on the sidebar.
+shown at the next refresh); the demo shows a sample. Pure ranking, covered by tests. **Later** on a row hides it until tomorrow 08:00 local (`QueueSnoozeStore`, `queue-snoozes.json`; it comes back by itself or from "Show" under the list; memory only in the demo). The Claude briefing gets the non-PR items (main red, failed deploy, spike, Linear) as an "Outside pull requests" section (`NeedsYouBriefing`), so a spike can lead the briefing. Not built: a badge on the sidebar, snoozing for a chosen time.
 
 ### Inspector (right panel for a PR, full page with Back below 900 px)
 Header → status strip → **NEXT STEP** card → quick actions (Approve / Request changes, Ask Claude, Linear issue, Save to notes, GitHub, copy link / Markdown)
@@ -160,5 +160,5 @@ No real token existed in the sandbox, so none of these have been seen working:
 2. Errors: a worktree of the deployed commit for deeper analysis, with cost caps.
 3. Review: give the Claude review the PR context and lookup tools, a risk-ordered file list, and a "was it useful?" verdict on findings (like the Errors first look);
    fill the inspector Files tab (or remove it).
-4. Notification history (bell); snooze for the "Do next" queue; let the Claude briefing read the same ranked list.
+4. Notification history (bell); a sidebar badge for the Do next count.
 5. Linear team board and cycle progress; the accessibility remainder.

@@ -160,3 +160,20 @@ public static class NeedsYouQueue
 
     private static string Title(PullRequest pr) => pr.Repo + "#" + pr.Number.ToString(CultureInfo.InvariantCulture) + " " + pr.Title;
 }
+
+/// <summary>The part of the queue the briefing digest does not already hold, as plain lines for Claude.</summary>
+public static class NeedsYouBriefing
+{
+    public const int MaxLines = 10;
+
+    /// <summary>
+    /// Main red, failed deployments, error spikes and Linear mismatches (the pull requests are in the digest already), most urgent first.
+    /// Only names and short facts the app made itself: no log text.
+    /// </summary>
+    public static IReadOnlyList<string> Lines(IReadOnlyList<NeedItem> queue) =>
+        queue
+            .Where(i => i.Kind is NeedKind.MainRed or NeedKind.DeployFailed or NeedKind.ErrorSpike or NeedKind.LinearSync)
+            .Take(MaxLines)
+            .Select(i => "- [" + NeedsYouQueue.Label(i.Kind) + "] " + i.Title + " | " + i.Reason)
+            .ToList();
+}
