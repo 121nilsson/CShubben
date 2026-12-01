@@ -36,6 +36,16 @@ public static class LinearQueries
         "query($id: String!) { issue(id: $id) { " + IssueFields + " } }",
         Vars(("id", identifier)));
 
+    /// <summary>Issues of any team and state whose description contains any of <paramref name="terms"/> (one filter, at most 50 terms).</summary>
+    public static LinearRequest IssuesContaining(IReadOnlyList<string> terms, int first)
+    {
+        var or = terms.Take(50).Select(t => (object)new Dictionary<string, object?> { ["description"] = new Dictionary<string, object?> { ["contains"] = t } }).ToArray();
+        var filter = new Dictionary<string, object?> { ["or"] = or };
+        return new LinearRequest(
+            "query($filter: IssueFilter, $first: Int!) { issues(filter: $filter, first: $first, orderBy: updatedAt) { nodes { " + IssueFields + " } } }",
+            Vars(("filter", filter), ("first", first)));
+    }
+
     public static LinearRequest Teams(int first, string? after) => new(
         "query($first: Int!, $after: String) { teams(first: $first, after: $after) " +
         "{ nodes { id key name } pageInfo { hasNextPage endCursor } } }",

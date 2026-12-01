@@ -24,7 +24,8 @@ public sealed record WatchedRepoState(
 /// <param name="App">Application name.</param>
 /// <param name="Key">Identifies this spike (the application and when it began), so the same spike is reported once.</param>
 /// <param name="Text">One line for the toast, for example "181 / h now, 7.5× the usual rate".</param>
-public sealed record WatchedErrorSpike(string App, string Key, string Text);
+/// <param name="Began">When the spike began, when known.</param>
+public sealed record WatchedErrorSpike(string App, string Key, string Text, DateTimeOffset? Began = null);
 
 /// <summary>A kind of error an application had not logged in the days before, as the background Errors check saw it.</summary>
 /// <param name="App">Application name.</param>
@@ -82,16 +83,24 @@ public static class WatchDiff
     public const string ErrorsScheme = "cshubben://errors/";
 
     /// <summary>An application that spikes now and did not at the previous check. A spike that goes on is reported once.</summary>
-    public static IReadOnlyList<NotificationEvent> Errors(IReadOnlyList<WatchedErrorSpike>? previous, IReadOnlyList<WatchedErrorSpike> current)
+    /// <summary>A spike that began this recently is reported by the first check too, so one that started just before the app did is not missed.</summary>
+    public static readonly TimeSpan FreshSpike = TimeSpan.FromMinutes(30);
+
+    /// <summary>
+    /// Applications that began to spike since the previous check. The first check (no previous) reports only spikes that began within
+    /// <see cref="FreshSpike"/> of <paramref name="now"/> (none without a time); the seen-set keeps a spike from being reported twice across restarts.
+    /// </summary>
+    public static IReadOnlyList<NotificationEvent> Errors(IReadOnlyList<WatchedErrorSpike>? previous, IReadOnlyList<WatchedErrorSpike> current, DateTimeOffset? now = null)
     {
         ArgumentNullException.ThrowIfNull(current);
-        if (previous is null) return Array.Empty<NotificationEvent>();
+        if (previous is null && now is null) return Array.Empty<NotificationEvent>();
 
-        var known = new HashSet<string>(previous.Select(s => s.App), StringComparer.OrdinalIgnoreCase);
+        var known = new HashSet<string>((previous ?? Array.Empty<WatchedErrorSpike>()).Select(s => s.App), StringComparer.OrdinalIgnoreCase);
         var events = new List<NotificationEvent>();
         foreach (var spike in current)
         {
             if (known.Contains(spike.App)) continue;
+            if (previous is null && (spike.Began is not { } began || now!.Value - began > FreshSpike)) continue;
             events.Add(new NotificationEvent(
                 "error-spike:" + spike.Key, NotificationKind.ErrorSpike, spike.App, "", 0, spike.Text,
                 ErrorsScheme + Uri.EscapeDataString(spike.App), spike.App));
@@ -102,14 +111,14 @@ public static class WatchDiff
 
     /// <summary>
     /// New kinds of error that the previous check did not list. Each check lists the errors first seen in the latest hour, so one that goes on
-    /// is in both and is reported once; the seen-set keeps it from coming back after a restart.
+    /// is in both and is reported once; the seen-set keeps it from coming back after a restart. The first check reports what it finds too:
+    /// the list only holds errors of the latest hour, so it cannot flood.
     /// </summary>
     public static IReadOnlyList<NotificationEvent> NewErrors(IReadOnlyList<WatchedNewError>? previous, IReadOnlyList<WatchedNewError> current)
     {
         ArgumentNullException.ThrowIfNull(current);
-        if (previous is null) return Array.Empty<NotificationEvent>();
 
-        var known = new HashSet<string>(previous.Select(s => s.Key), StringComparer.OrdinalIgnoreCase);
+        var known = new HashSet<string>((previous ?? Array.Empty<WatchedNewError>()).Select(s => s.Key), StringComparer.OrdinalIgnoreCase);
         return current
             .Where(n => known.Add(n.Key))
             .Select(n => new NotificationEvent(

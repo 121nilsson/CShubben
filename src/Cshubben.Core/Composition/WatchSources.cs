@@ -41,7 +41,8 @@ public static class WatchSources
                 return new WatchedErrorSpike(
                     a.App,
                     a.App.ToLowerInvariant() + ":" + WatchDiff.N(began.ToUnixTimeSeconds()),
-                    ErrorsText.PerHour(a, snapshot.Window) + " now, " + ErrorsText.Factor(a.Factor) + " the usual rate");
+                    ErrorsText.PerHour(a, snapshot.Window) + " now, " + ErrorsText.Factor(a.Factor) + " the usual rate",
+                    began);
             })
             .ToList();
     }

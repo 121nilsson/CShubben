@@ -25,6 +25,10 @@ public static class ErrorLinks
     }
 
     /// <summary>A commit on GitHub. Null without a repository or a commit.</summary>
+    /// <summary>The pull request page, or null without a repository or number.</summary>
+    public static string? PullUrl(string? repo, int? number) =>
+        string.IsNullOrWhiteSpace(repo) || number is not > 0 ? null : "https://github.com/" + repo.Trim() + "/pull/" + number.Value.ToString(CultureInfo.InvariantCulture);
+
     public static string? CommitUrl(string? repo, string? sha) =>
         string.IsNullOrWhiteSpace(repo) || string.IsNullOrWhiteSpace(sha)
             ? null

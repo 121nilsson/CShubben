@@ -3,6 +3,9 @@ using System.Text.RegularExpressions;
 
 namespace Cshubben.Core.Features.Errors;
 
+/// <summary>One application frame of a stack trace: a method with its source file (repository relative) and line.</summary>
+public sealed record CodeFrame(string Method, string File, int? Line);
+
 /// <summary>What makes two log lines "the same problem".</summary>
 /// <param name="Key">Exception type + logger + top application frame (file and line). Never the message text, which carries ids.</param>
 public sealed record ErrorFingerprint(
@@ -147,6 +150,27 @@ public static class ErrorFingerprints
             method,
             file,
             lineNumber);
+    }
+
+    /// <summary>
+    /// The application frames of a log line (those with a source file; framework frames have none), top first, without repeats,
+    /// at most <paramref name="max"/>. The files are repository relative as in <see cref="NormalizePath"/>.
+    /// </summary>
+    public static IReadOnlyList<CodeFrame> Frames(string? message, int max = 12)
+    {
+        var frames = new List<CodeFrame>();
+        var seen = new HashSet<string>(StringComparer.Ordinal);
+        foreach (var line in (message ?? "").Replace("\r\n", "\n").Replace('\r', '\n').Split('\n'))
+        {
+            if (frames.Count >= max) break;
+            var match = Frame.Match(line);
+            if (!match.Success || !match.Groups["file"].Success) continue;
+            int? number = int.TryParse(match.Groups["line"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : null;
+            var frame = new CodeFrame(CleanMethod(match.Groups["method"].Value), NormalizePath(match.Groups["file"].Value), number);
+            if (seen.Add(frame.File + ":" + frame.Line)) frames.Add(frame);
+        }
+
+        return frames;
     }
 
     /// <summary>

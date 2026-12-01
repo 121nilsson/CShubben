@@ -37,9 +37,15 @@ public sealed record ErrorEvidence(
     /// </summary>
     public IReadOnlyList<LogEntry>? LogContext { get; init; }
 
+    /// <summary>The commits of the deployment the error came with, ranked against its stack trace; null when not looked for.</summary>
+    public SuspectReport? Suspects { get; init; }
+
+    /// <summary>The issue made for this error, when there is one.</summary>
+    public KnownIssue? Issue { get; init; }
+
     /// <summary>The same evidence for one error group of the application.</summary>
-    public ErrorEvidence ForGroup(GroupStatus status, DeployLink? firstSeenDeploy) =>
-        this with { Status = status, FirstSeenDeploy = firstSeenDeploy };
+    public ErrorEvidence ForGroup(GroupStatus status, DeployLink? firstSeenDeploy, KnownIssue? issue = null) =>
+        this with { Status = status, FirstSeenDeploy = firstSeenDeploy, Issue = issue, Suspects = null };
 }
 
 /// <summary>Which log lines around an error are read and how many of them are kept. Pure, so the choice is tested.</summary>
@@ -108,6 +114,8 @@ public static class ErrorEvidenceText
     {
         var sb = new StringBuilder();
         Timeline(sb, evidence, group, now);
+        Tracking(sb, evidence, safe);
+        Suspects(sb, evidence, safe);
         OtherErrors(sb, evidence, group, now, safe);
         RecentDeploys(sb, evidence);
         EarlierLines(sb, group, safe);
@@ -123,6 +131,8 @@ public static class ErrorEvidenceText
         var others = evidence.Groups.Count(g => !string.Equals(g.Key, group.Key, StringComparison.Ordinal));
         if (others > 0) parts.Add(Count(others, "other error", "other errors") + " of the application");
         if (evidence.Deploys.Count > 0) parts.Add(Count(Math.Min(evidence.Deploys.Count, MaxDeploys), "recent deployment", "recent deployments"));
+        if (evidence.Suspects is { } suspects) parts.Add(suspects.Suspects.Count == 0 ? "the commits of the deployment (none touch the stack trace)" : Count(suspects.Suspects.Count, "suspect commit", "suspect commits"));
+        if (evidence.Issue is { } issue) parts.Add("Linear issue " + issue.Identifier);
         if (evidence.LogContext is { Count: > 0 } lines) parts.Add(Count(lines.Count, "log line", "log lines") + " around the error");
 
         var text = "Also shown to Claude: " + Join(parts) + ".";
@@ -206,14 +216,33 @@ public static class ErrorEvidenceText
     {
         if (e.Deploys.Count == 0) return;
 
+        var health = ReleaseHealth.Build(e.App.Counts, e.Window, e.Deploys, e.Groups, e.Window.End);
         sb.Append("\n--- Recent deployments of the bound repository (newest first) ---\n");
         foreach (var d in e.Deploys.OrderByDescending(x => x.DeployedAt).Take(MaxDeploys))
         {
             sb.Append("- ").Append(Utc(d.DeployedAt)).Append(' ').Append(Short(d.Sha)).Append(" to ").Append(d.Environment);
             if (d.Ref.Length > 0) sb.Append(" from ").Append(d.Ref);
             if (d.Creator.Length > 0) sb.Append(" by ").Append(d.Creator);
+            if (health.FirstOrDefault(r => r.Deploy == d) is { } row) sb.Append(": ").Append(ReleaseHealth.Describe(row));
             sb.Append('\n');
         }
+    }
+
+    private static void Tracking(StringBuilder sb, ErrorEvidence e, Func<string?, string> safe)
+    {
+        if (e.Issue is not { } issue) return;
+        sb.Append("\n--- Issue tracker ---\n");
+        sb.Append("This error is tracked in Linear as ").Append(issue.Identifier).Append(" (").Append(issue.State).Append("): ")
+            .Append(safe(issue.Title).Replace('\n', ' ').Trim()).Append('.');
+        if (issue.Done) sb.Append(" The issue is closed, but the error is still happening: the fix may not work or not be deployed.");
+        sb.Append('\n');
+    }
+
+    private static void Suspects(StringBuilder sb, ErrorEvidence e, Func<string?, string> safe)
+    {
+        if (e.Suspects is not { } report) return;
+        sb.Append("\n--- Suspect commits (matched against the stack trace by file and line) ---\n");
+        sb.Append(safe(SuspectCommits.Describe(report))).Append('\n');
     }
 
     private static void EarlierLines(StringBuilder sb, ErrorGroup group, Func<string?, string> safe)

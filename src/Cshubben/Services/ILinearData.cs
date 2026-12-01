@@ -35,6 +35,9 @@ public interface ILinearData
 
     Task<IReadOnlyList<LinearTeam>> GetTeamsAsync(CancellationToken cancellationToken);
 
+    /// <summary>Issues of any team and state whose description contains any of the terms (the error markers of the Errors page).</summary>
+    Task<IReadOnlyList<LinearIssue>> FindIssuesContainingAsync(IReadOnlyList<string> terms, CancellationToken cancellationToken);
+
     Task<LinearIssue> CreateIssueAsync(string teamId, string title, string? description, int? priority, CancellationToken cancellationToken);
 
     /// <summary>Attaches a GitHub pull request to an issue (https://github.com/ links only).</summary>

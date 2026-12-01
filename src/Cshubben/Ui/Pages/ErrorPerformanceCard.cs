@@ -173,7 +173,7 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
         var head = Grid(
             columns: [GridSize.Star(), GridSize.Auto],
             rows: [GridSize.Auto],
-            VStack(2, title, Kit.Muted("Slow queries, slow endpoints and calls repeated inside one request, last 24 hours").TextWrapping()).Grid(column: 0),
+            VStack(2, title, Kit.Muted("Slow queries, slow endpoints, calls repeated inside one request and what got slower than a week ago, last 24 hours").TextWrapping()).Grid(column: 0),
             toggle.VAlign(VerticalAlignment.Top).Margin(12, 0, 0, 0).Grid(column: 1));
 
         if (!open) return Card(head);
@@ -195,8 +195,10 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
         else
         {
             var cap = all ? int.MaxValue : Shown;
-            var hidden = Math.Max(0, report.Repeats.Count - Shown) + Math.Max(0, report.Calls.Count - Shown) + Math.Max(0, report.Requests.Count - Shown);
+            var hidden = Math.Max(0, report.Repeats.Count - Shown) + Math.Max(0, report.Calls.Count - Shown) + Math.Max(0, report.Requests.Count - Shown)
+                + Math.Max(0, report.Slower.Count - Shown);
             body = VStack(14,
+                Section("Slower than a week ago", "Calls and endpoints whose slowest 5 % grew compared with the same 24 hours last week, most time added first.", report.Slower.Take(cap).Select(Slower)),
                 Section("Repeated inside one request", "A loop or a missing batch: the same call made again and again.", report.Repeats.Take(cap).Select(Repeat)),
                 Section("Slow or heavy calls", "Database queries and other calls, most total time first.", report.Calls.Take(cap).Select(Call)),
                 Section("Slow endpoints", "Requests whose slowest 5 % take long. \"In calls\" is the time they spent waiting for calls they made themselves.", report.Requests.Take(cap).Select(Request)),
@@ -269,6 +271,14 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
             hint is null ? null : TextBlock(hint).FontSize(12).Foreground(Kit.Fg(Tone.Warning)).TextWrapping(),
             Code(c.Text)).WithKey("call|" + c.Type + "|" + c.Target + "|" + c.Text);
     }
+
+    private static Element Slower(SlowRegression r) =>
+        VStack(2,
+            TextBlock("p95 " + PerformanceText.Duration(r.P95BeforeMs) + " → " + PerformanceText.Duration(r.P95NowMs) + " · +" + PerformanceText.Duration(r.AddedMs) + " in total")
+                .FontSize(13).SemiBold().Foreground(Kit.Fg(Tone.Warning)),
+            Kit.Muted((r.Kind == "endpoint" ? r.Name : PerformanceText.Kind(r.Type, r.Target)) + " · " + PerformanceText.Count(r.CountNow, r.Kind == "endpoint" ? "request" : "call")
+                + " (" + r.CountBefore.ToString("N0") + " a week ago) · average " + PerformanceText.Duration(r.AvgBeforeMs) + " → " + PerformanceText.Duration(r.AvgNowMs)).TextWrapping(),
+            r.Kind == "endpoint" ? null : Code(r.Name)).WithKey("slower|" + r.Kind + "|" + r.Type + "|" + r.Target + "|" + r.Name);
 
     private static Element Request(SlowRequest r) =>
         VStack(2,

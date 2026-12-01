@@ -67,6 +67,52 @@ public sealed class DemoErrorSource : IErrorSource
             now.AddMinutes(-30),
             "haiku"));
 
+    /// <summary>
+    /// Made-up suspects for the error that arrived with binders-api's latest deployment: the change to the mapper that throws, a change next to it
+    /// and a package bump that touches nothing of the stack. Ranked by the real rules. Null for any other error.
+    /// </summary>
+    public static SuspectReport? SuspectsFor(string app, ErrorGroup group, DateTimeOffset now)
+    {
+        if (app != "binders-api" || !(group.Method ?? "").Contains("DocumentListMapper", StringComparison.Ordinal)) return null;
+        var deploys = DeploysFor(app, now);
+        var commits = new[]
+        {
+            new RangeCommit(Sha("c1"), "Bump Serilog to 4.2 (#409)", "renovate", now.AddHours(-20),
+                new[] { new CompareFile("Directory.Packages.props", "modified", 1, 1, "@@ -12,3 +12,3 @@\n-    <PackageVersion Include=\"Serilog\" Version=\"4.1.0\" />\n+    <PackageVersion Include=\"Serilog\" Version=\"4.2.0\" />") }, 409),
+            new RangeCommit(Sha("c2"), "Document list: sort by name (#410)", "peter", now.AddHours(-6),
+                new[] { new CompareFile("src/Acme.Binders.Application/Documents/DocumentSorter.cs", "modified", 6, 2, "@@ -20,4 +20,8 @@") }, 410),
+            new RangeCommit(Sha("c3"), "Show empty binders in the document list (#412)", "anna", now.AddHours(-2),
+                new[]
+                {
+                    new CompareFile("src/Acme.Binders.Application/Documents/DocumentListMapper.cs", "modified", 3, 3,
+                        "@@ -39,7 +39,7 @@ public sealed class DocumentListMapper\n     public DocumentList Map(BinderDocuments documents)\n     {\n-        var first = documents.Items.FirstOrDefault();\n+        var first = documents.Items.First();\n         return new DocumentList(first?.Folder, documents.Items);\n     }"),
+                    new CompareFile("src/Acme.Binders.Api/Controllers/DocumentsController.cs", "modified", 2, 0, "@@ -70,3 +70,5 @@"),
+                }, 412),
+        };
+        var frames = ErrorFingerprints.Frames(group.Samples is { Count: > 0 } s ? s[0].Message : null);
+        return new SuspectReport(deploys[0], deploys[^1], SuspectCommits.Rank(commits, frames), commits.Length, frames);
+    }
+
+    /// <summary>The marker of the demo error that already has a Linear issue (the null reference in the permission lookup).</summary>
+    public static string KnownIssueMarker() =>
+        ErrorIssueMarker.For("binders-api", ErrorFingerprints.Of(Render(Template.PermissionsNull, "Error", DateTimeOffset.UnixEpoch, "pod", new Random(1))).Key);
+
+    /// <summary>A made-up request for any operation: the documents endpoint, its calls, a warning and the exception.</summary>
+    public Task<OperationTrace?> LoadOperationAsync(string operationId, DateTimeOffset around, CancellationToken cancellationToken = default)
+    {
+        var start = around.AddMilliseconds(-1_740);
+        var steps = new[]
+        {
+            new OperationStep(start, "request", "binders-api", "GET /api/binders/{id}/documents", 1_780, false, "500", "", "https://binders-api/api/binders/KQD8RTX2M/documents"),
+            new OperationStep(start.AddMilliseconds(14), "dependency", "binders-api", "SQL: binders", 38, true, "0", "sql-prod | binders", "SELECT * FROM Permissions WHERE GroupId = ?"),
+            new OperationStep(start.AddMilliseconds(60), "dependency", "binders-api", "GET /internal/properties", 1_620, true, "200", "properties-api", "GET https://properties-api/internal/properties?binder=?"),
+            new OperationStep(start.AddMilliseconds(70), "request", "properties-api", "GET /internal/properties", 1_590, true, "200", "", "https://properties-api/internal/properties"),
+            new OperationStep(start.AddMilliseconds(1_700), "trace", "binders-api", "Warning", null, null, "", "", "Binder KQD8RTX2M has no documents"),
+            new OperationStep(start.AddMilliseconds(1_740), "exception", "binders-api", "System.InvalidOperationException", null, false, "", "", "Sequence contains no elements"),
+        };
+        return Task.FromResult<OperationTrace?>(new OperationTrace(operationId, steps));
+    }
+
     /// <summary>The applications of the demo data.</summary>
     public static IReadOnlyList<string> AppNames { get; } = Profiles.Select(p => p.App).ToList();
 
@@ -165,7 +211,12 @@ public sealed class DemoErrorSource : IErrorSource
                 {
                     new RepeatedCall("GET /api/binders/{id}/documents", "SQL", "sql-prod | binders", "SELECT * FROM Permissions WHERE GroupId = ?", 3_050, 15.8, 212, 63),
                 },
-                Array.Empty<string>()),
+                Array.Empty<string>(),
+                new[]
+                {
+                    new SlowRegression("endpoint", "", "", "GET /api/binders/{id}/documents", 1_780, 1_690, 1_310, 640, 2_400, 1_100, 1_192_600),
+                    new SlowRegression("call", "HTTP", "properties-api", "GET https://properties-api/internal/properties?binder=?", 1_760, 1_700, 1_150, 420, 1_900, 610, 1_284_800),
+                }),
             "properties-api" => new PerformanceReport(
                 true,
                 new[] { new SlowCall("HTTP", "binders-api", "GET https://binders-api/internal/groups/?", 1_220, 140, 960, 280_000, 1_190) },
@@ -222,7 +273,8 @@ public sealed class DemoErrorSource : IErrorSource
                 var template = Pick(templates, weight, random);
                 var pod = profile.App + "-" + profile.PodHash + "-" + PodSuffixes[random.Next(PodSuffixes.Length)];
                 var level = template.Kind == Template.MissingRole ? "Warning" : "Error";
-                entries.Add(new LogEntry(at, profile.App, pod, level, Render(template.Kind, level, at, pod, random)));
+                var operation = Sha(profile.App + "|" + bucket.ToString(CultureInfo.InvariantCulture) + "|" + i.ToString(CultureInfo.InvariantCulture))[..32];
+                entries.Add(new LogEntry(at, profile.App, pod, level, Render(template.Kind, level, at, pod, random), operation));
             }
         }
 

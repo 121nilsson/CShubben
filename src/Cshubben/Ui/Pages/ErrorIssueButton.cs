@@ -1,6 +1,8 @@
 using System.Collections.Concurrent;
 using Cshubben.Core.Features.Errors;
+using Cshubben.Core.Logic;
 using Cshubben.Core.Features.Linear;
+using Cshubben.Services;
 using Cshubben.Ui.Assist;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
@@ -12,7 +14,9 @@ namespace Cshubben.Ui.Pages;
 
 /// <param name="Draft">The issue to create. Its description is already redacted.</param>
 /// <param name="Key">Identifies the error group, so the state resets when another one is shown.</param>
-sealed record ErrorIssueProps(ErrorIssueDraft Draft, string Key);
+/// <param name="Known">The issue already made for this error, found through its marker; null when there is none.</param>
+/// <param name="App">The application, so its cached issues are read again after one is made.</param>
+sealed record ErrorIssueProps(ErrorIssueDraft Draft, string Key, KnownIssue? Known = null, string App = "");
 
 /// <summary>
 /// "Create Linear issue" for one error group: pick a team, create, then link to the new issue. Nothing is fetched from Linear
@@ -55,6 +59,7 @@ sealed class ErrorIssueButton : Component<ErrorIssueProps>
                 var chosen = teams[Math.Clamp(team, 0, teams.Count - 1)];
                 var made = await linear.CreateIssueAsync(chosen.Id, Props.Draft.Title, Props.Draft.Description, Props.Draft.Priority, CancellationToken.None);
                 Made[Props.Key] = made;
+                if (Props.App.Length > 0) ErrorLoop.ForgetIssues(Props.App);
                 setCreated(made);
                 setOpen(false);
             }
@@ -75,9 +80,24 @@ sealed class ErrorIssueButton : Component<ErrorIssueProps>
                 with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 4 };
         }
 
+        // Already tracked: link to the open issue instead of offering a duplicate. A closed one is shown, and a new issue can be made.
+        if (Props.Known is { Done: false } known)
+        {
+            return FlexRow(
+                Kit.Muted("Tracked in " + ErrorIssueMarker.Label(known) + "."),
+                Button("Open in Linear", () => ExternalActions.OpenUrl(known.Url)).SubtleButton().AutomationName("Open " + known.Identifier + " in Linear"))
+                with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 4 };
+        }
+
         if (!open)
         {
-            return Button("Create Linear issue", () => setOpen(true)).SubtleButton().AutomationName("Create a Linear issue for this error");
+            var create = Button("Create Linear issue", () => setOpen(true)).SubtleButton().AutomationName("Create a Linear issue for this error");
+            return Props.Known is { } closed
+                ? FlexRow(
+                    TextBlock(closed.Identifier + " was closed (" + closed.State + "), but the error is still happening.").FontSize(12).Foreground(Kit.Fg(Tone.Warning)).TextWrapping(),
+                    Button("Open " + closed.Identifier, () => ExternalActions.OpenUrl(closed.Url)).SubtleButton().AutomationName("Open " + closed.Identifier + " in Linear"),
+                    create) with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 4 }
+                : create;
         }
 
         var names = teams.Select(t => t.Key + " · " + t.Name).ToArray();

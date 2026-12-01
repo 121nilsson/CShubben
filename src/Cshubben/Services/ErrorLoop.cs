@@ -1,0 +1,123 @@
+using System.Collections.Concurrent;
+using Cshubben.Core.Features.Errors;
+using Cshubben.Core.Features.GitHub;
+using Cshubben.Core.Features.Linear;
+using Cshubben.Core.Features.Settings;
+using Cshubben.Ui.Assist;
+
+namespace Cshubben.Services;
+
+/// <summary>
+/// Closes the loop from an error to the code and the tracker: the commits that probably caused it (GitHub) and the Linear issue that
+/// was made for it. App-layer code because it joins the Errors, GitHub and Linear features. Never throws: each part is a bonus.
+/// </summary>
+static class ErrorLoop
+{
+    private static readonly TimeSpan IssueTtl = TimeSpan.FromMinutes(2);
+    private static readonly ConcurrentDictionary<string, Task<SuspectReport?>> Suspects = new(StringComparer.Ordinal);
+    private static readonly ConcurrentDictionary<string, (DateTimeOffset At, IReadOnlyDictionary<string, KnownIssue> Issues)> Issues = new(StringComparer.Ordinal);
+
+    /// <summary>
+    /// The commits of the deployment running at <paramref name="at"/>, ranked against the stack trace of <paramref name="group"/>. Null when
+    /// the group has no stack trace, the application is not bound, no deployment is known before <paramref name="at"/> or GitHub cannot be read.
+    /// Kept for the session per deployment and stack, so the panel and Claude's analysis share one read.
+    /// </summary>
+    public static Task<SuspectReport?> SuspectsAsync(
+        AppServices services, ErrorsSettings settings, string app, ErrorGroup group, DateTimeOffset at, IReadOnlyList<DeployedVersion> deploys, bool demo)
+    {
+        if (demo) return Task.FromResult(DemoErrorSource.SuspectsFor(app, group, DateTimeOffset.UtcNow));
+
+        var frames = ErrorFingerprints.Frames(group.Samples is { Count: > 0 } s ? s[0].Message : null);
+        var repo = RepoBindings.RepoForNamespace(settings, group.Method) ?? RepoBindings.RepoFor(settings, app);
+        if (frames.Count == 0 || repo is null || services.GitHub is not { } hub) return Task.FromResult<SuspectReport?>(null);
+        if (SuspectCommits.Range(deploys, at) is not { } range) return Task.FromResult<SuspectReport?>(null);
+
+        var key = repo + "|" + (range.From?.Sha ?? "") + "|" + range.To.Sha + "|" + string.Join(";", frames.Select(f => f.File + ":" + f.Line));
+        var task = Suspects.GetOrAdd(key, _ => LoadSuspectsAsync(hub.Rest, repo, range.From, range.To, frames));
+
+        // A failed read is not kept, so the next look tries again.
+        _ = task.ContinueWith(t => { if (!t.IsCompletedSuccessfully || t.Result is null) Suspects.TryRemove(key, out _); }, TaskScheduler.Default);
+        return task;
+    }
+
+    private static async Task<SuspectReport?> LoadSuspectsAsync(GitHubRest rest, string repo, DeployedVersion? from, DeployedVersion to, IReadOnlyList<CodeFrame> frames)
+    {
+        try
+        {
+            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(60));
+            var (owner, name) = GitHubNames.SplitRepo(repo);
+            var baseUrl = GitHubRest.ApiBase + "/repos/" + owner + "/" + name;
+
+            IReadOnlyList<RangeCommit> listed;
+            if (from is not null)
+            {
+                var compare = await rest.GetAsync(baseUrl + "/compare/" + from.Sha + "..." + to.Sha + "?per_page=100", null, timeout.Token).ConfigureAwait(false);
+                listed = SuspectCommits.ParseCompare(compare.Json);
+            }
+            else
+            {
+                listed = new[] { new RangeCommit(to.Sha, "", "", null, Array.Empty<CompareFile>(), null) };
+            }
+
+            // Newest first: the deployment's own commits matter most, and only the newest MaxCommits are read one by one.
+            var picked = listed.Reverse().Take(SuspectCommits.MaxCommits).ToList();
+            var details = await Task.WhenAll(picked.Select(async c =>
+            {
+                try
+                {
+                    var answer = await rest.GetAsync(baseUrl + "/commits/" + c.Sha, null, timeout.Token).ConfigureAwait(false);
+                    return SuspectCommits.ParseCommit(answer.Json) ?? c;
+                }
+                catch (GitHubApiException ex) when (!ex.IsRateLimited)
+                {
+                    return c;
+                }
+            })).ConfigureAwait(false);
+
+            // Back to oldest first, the order Rank expects.
+            var commits = details.Reverse().ToList();
+            return new SuspectReport(from, to, SuspectCommits.Rank(commits, frames), listed.Count, frames);
+        }
+        catch (Exception)
+        {
+            // Not readable (rate limit, timeout, a repository that moved): the page and the analysis carry on without suspects.
+            return null;
+        }
+    }
+
+    /// <summary>
+    /// The Linear issue of each group of an application, by group key (one query for all groups). Empty when Linear is not connected or
+    /// cannot be read. Kept for <see cref="IssueTtl"/>.
+    /// </summary>
+    public static async Task<IReadOnlyDictionary<string, KnownIssue>> KnownIssuesAsync(string app, IReadOnlyList<ErrorGroup> groups, CancellationToken cancellationToken)
+    {
+        var empty = (IReadOnlyDictionary<string, KnownIssue>)new Dictionary<string, KnownIssue>();
+        var linear = IntegrationServices.Linear;
+        if (!linear.IsConnected || groups.Count == 0) return empty;
+
+        var markers = groups.Take(ErrorIssueMarker.MaxLookup).Select(g => ErrorIssueMarker.For(app, g.Key)).ToList();
+        var key = app + "|" + string.Join(",", markers);
+        if (Issues.TryGetValue(key, out var cached) && DateTimeOffset.UtcNow - cached.At < IssueTtl) return cached.Issues;
+
+        try
+        {
+            var found = await linear.FindIssuesContainingAsync(markers, cancellationToken).ConfigureAwait(false);
+            var matched = ErrorIssueMarker.Match(app, groups, found.Select(ToKnown));
+            Issues[key] = (DateTimeOffset.UtcNow, matched);
+            return matched;
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            return empty;
+        }
+    }
+
+    /// <summary>Forgets the issues of an application, after one was made from the page.</summary>
+    public static void ForgetIssues(string app)
+    {
+        foreach (var key in Issues.Keys.Where(k => k.StartsWith(app + "|", StringComparison.Ordinal)).ToList()) Issues.TryRemove(key, out _);
+    }
+
+    public static KnownIssue ToKnown(LinearIssue issue) =>
+        new(issue.Identifier, issue.Title, issue.StateName, issue.IsDone, issue.Url, issue.Description, issue.UpdatedAt);
+}

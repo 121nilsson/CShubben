@@ -11,6 +11,9 @@ public enum PerformanceSection
     Queries,
     Requests,
     Repeats,
+
+    /// <summary>Calls and endpoints slower than a week ago.</summary>
+    Slower,
 }
 
 /// <summary>
@@ -60,6 +63,15 @@ public static class PerformanceText
         string.IsNullOrWhiteSpace(target) ? (type.Length == 0 ? "call" : type) : (type.Length == 0 ? target : type + " · " + target);
 
     public static string Query(string text) => ToolArgs.Cut(LogRedactor.Redact(text).Replace("\r", " ", StringComparison.Ordinal).Replace("\n", " ", StringComparison.Ordinal), MaxQueryChars);
+
+    /// <summary>"SQL · db: p95 120 ms → 480 ms, 2,310 calls (2,050 a week ago), +5.2 min in total" and the call text.</summary>
+    public static string Regression(SlowRegression r)
+    {
+        var what = r.Kind == "endpoint" ? ToolArgs.Cut(r.Name, 160) : Kind(r.Type, r.Target);
+        var text = what + ": p95 " + Duration(r.P95BeforeMs) + " → " + Duration(r.P95NowMs) + ", " + Count(r.CountNow, r.Kind == "endpoint" ? "request" : "call")
+            + " (" + N(r.CountBefore) + " a week ago), +" + Duration(r.AddedMs) + " in total";
+        return r.Kind == "endpoint" ? text : text + "\n    " + Query(r.Name);
+    }
 
     public static string Report(PerformanceReport report, string app, PerformanceSection section = PerformanceSection.All, int limit = AzureKql.PerformanceRows)
     {
@@ -120,6 +132,14 @@ public static class PerformanceText
                         .Append(Query(r.Text)).Append('\n');
                 }
             }
+        }
+
+        if (section is PerformanceSection.All or PerformanceSection.Slower && report.Slower.Count > 0)
+        {
+            any = true;
+            sb.Append("\nSlower than the same 24 hours a week ago (p95 up at least ").Append(((AzureKql.RegressionFactor - 1) * 100).ToString("0", CultureInfo.InvariantCulture))
+                .Append(" %), most time added first:\n");
+            foreach (var r in report.Slower.Take(rows)) sb.Append("- ").Append(Regression(r)).Append('\n');
         }
 
         if (!any) sb.Append("\nNothing slow found: no call with a p95 of ").Append(Duration(AzureKql.SlowCallMs)).Append(" or more, no endpoint with a p95 of ")
