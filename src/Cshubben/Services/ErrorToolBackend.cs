@@ -19,8 +19,9 @@ sealed class ErrorToolBackend : IErrorToolBackend
 
     public ErrorToolBackend(
         IErrorSource source, GitHubRest? rest, string app, IReadOnlyList<string> apps, DateTimeOffset at,
-        string? repo, IReadOnlyList<string> repos, string? deployedSha, string defaultBranch)
+        string? repo, IReadOnlyList<string> repos, string? deployedSha, string defaultBranch, string? operationId = null)
     {
+        OperationId = operationId;
         ArgumentNullException.ThrowIfNull(source);
         _source = source;
         _rest = rest;
@@ -46,6 +47,11 @@ sealed class ErrorToolBackend : IErrorToolBackend
     public string? DeployedSha { get; }
 
     public string DefaultBranch { get; }
+
+    public string? OperationId { get; }
+
+    public Task<OperationTrace?> OperationAsync(string operationId, DateTimeOffset around, CancellationToken cancellationToken) =>
+        _source.LoadOperationAsync(operationId, around, cancellationToken);
 
     public Task<IReadOnlyList<LogEntry>> LogLinesAsync(
         string app, string? pod, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken cancellationToken) =>

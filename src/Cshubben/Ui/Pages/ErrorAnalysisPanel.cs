@@ -109,6 +109,14 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                     evidence = evidence with { LogContext = around };
                 }
 
+                // The commits of the deployment the error came with, ranked against its stack trace (shared with the panel, read once).
+                if (evidence is not null && SuspectCommits.When(group, evidence.Status, evidence.Onset, evidence.FirstSeenDeploy) is { } suspectsAt)
+                {
+                    setStage("Looking for the change that caused it…");
+                    var demoData = ErrorsServices.SourceFor(services, errors)?.Source.IsDemo == true;
+                    evidence = evidence with { Suspects = await ErrorLoop.SuspectsAsync(services, errors, app.App, group, suspectsAt, evidence.Deploys, demoData) };
+                }
+
                 if (evidence is not null) basis += " " + ErrorEvidenceText.Describe(evidence, group);
 
                 setStage("Claude is analysing the error…");
@@ -125,7 +133,7 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                         .Where(r => !string.IsNullOrEmpty(r)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
                     var backend = new ErrorToolBackend(
                         resolved.Source, services.GitHub?.Rest, app.App, errors.Bindings.Select(b => b.App).ToList(), found[0].At,
-                        repo, repos, context?.Deployed?.Sha, context?.DefaultBranch ?? "main");
+                        repo, repos, context?.Deployed?.Sha, context?.DefaultBranch ?? "main", found[0].OperationId);
                     tools = new ErrorToolSet(backend);
                     host = McpToolHost.TryStart(tools, ErrorToolSet.ServerName, ErrorToolSet.QualifiedNames, ErrorToolSet.MaxCalls + 3, out startFailure);
                     if (host is not null)

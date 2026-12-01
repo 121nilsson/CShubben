@@ -45,6 +45,13 @@ public interface IErrorToolBackend
     Task<PerformanceReport> SlowCallsAsync(string app, CancellationToken cancellationToken) =>
         Task.FromResult(PerformanceReport.NotSupported);
 
+    /// <summary>The operation (request) of the error that is being analysed, when the log source records one.</summary>
+    string? OperationId => null;
+
+    /// <summary>Everything recorded for one operation near a moment; null when the log source cannot follow operations.</summary>
+    Task<OperationTrace?> OperationAsync(string operationId, DateTimeOffset around, CancellationToken cancellationToken) =>
+        Task.FromResult<OperationTrace?>(null);
+
     /// <summary>The file at the commit or branch; null when it is not there or cannot be read.</summary>
     Task<RepoFile?> ReadFileAsync(string repo, string path, string reference, CancellationToken cancellationToken);
 
@@ -126,8 +133,18 @@ public sealed class ErrorToolSet : IMcpToolSet
             """
             {"type":"object","properties":{
               "app":{"type":"string","description":"The application (default: the one being analysed). Only bound applications can be read."},
-              "section":{"type":"string","enum":["all","queries","requests","repeats"],"description":"all (default), queries (slow calls), requests (slow endpoints) or repeats (calls repeated within one request)."},
+              "section":{"type":"string","enum":["all","queries","requests","repeats","slower"],"description":"all (default), queries (slow calls), requests (slow endpoints), repeats (calls repeated within one request) or slower (calls and endpoints slower than a week ago)."},
               "limit":{"type":"integer","description":"At most this many rows per list, default 10, at most 15."}}}
+            """),
+        new ToolDefinition(
+            "get_operation",
+            "Everything Application Insights recorded for one request (operation), oldest first: the request, the calls it made (database, HTTP, queues) "
+            + "with durations and results, exceptions and log lines, in every bound application it passed through. Use it to see what the failing request "
+            + "did before it failed and which call went wrong. Default: the request of the error being analysed.",
+            """
+            {"type":"object","properties":{
+              "operation_id":{"type":"string","description":"The operation id (default: the one of the error being analysed)."},
+              "around":{"type":"string","description":"ISO 8601 UTC time near the request (default: the time of the error)."}}}
             """),
         new ToolDefinition(
             "get_file",
@@ -188,6 +205,7 @@ public sealed class ErrorToolSet : IMcpToolSet
             {
                 "get_log_lines" => await LogLinesAsync(arguments, cancellationToken).ConfigureAwait(false),
                 "get_slow_queries" => await SlowQueriesAsync(arguments, cancellationToken).ConfigureAwait(false),
+                "get_operation" => await OperationAsync(arguments, cancellationToken).ConfigureAwait(false),
                 "get_file" => await FileAsync(arguments, cancellationToken).ConfigureAwait(false),
                 "list_files" => await ListAsync(arguments, cancellationToken).ConfigureAwait(false),
                 "get_diff" => await DiffAsync(arguments, cancellationToken).ConfigureAwait(false),
@@ -289,6 +307,7 @@ public sealed class ErrorToolSet : IMcpToolSet
             "queries" => PerformanceSection.Queries,
             "requests" => PerformanceSection.Requests,
             "repeats" => PerformanceSection.Repeats,
+            "slower" => PerformanceSection.Slower,
             _ => PerformanceSection.All,
         };
         var limit = Int(args, "limit", 10, 1, AzureKql.PerformanceRows);
@@ -301,6 +320,30 @@ public sealed class ErrorToolSet : IMcpToolSet
         }
 
         return (new ToolResult(PerformanceText.Report(report, allowed, section, limit), false), summary);
+    }
+
+    // ---- get_operation ----
+
+    private async Task<(ToolResult, string)> OperationAsync(JsonElement args, CancellationToken ct)
+    {
+        var id = Str(args, "operation_id") ?? _backend.OperationId;
+        if (string.IsNullOrEmpty(id)) return (Fail("The error has no operation id (the log source does not record one). Use get_log_lines instead."), "get_operation");
+        if (!OperationIds.IsValid(id)) return (Fail("'operation_id' is not an operation id."), "get_operation");
+
+        var around = _backend.At;
+        if (Str(args, "around") is { } text && !DateTimeOffset.TryParse(text, CultureInfo.InvariantCulture, DateTimeStyles.AssumeUniversal, out around))
+            return (Fail("'around' must be an ISO 8601 time such as 2026-11-29T19:55:00Z."), "get_operation");
+
+        var summary = "get_operation " + Cut(id, 12);
+        var trace = await _backend.OperationAsync(id, around, ct).ConfigureAwait(false);
+        if (trace is null) return (Fail("This log source cannot follow a request across applications. Only Azure Monitor with Application Insights can."), summary);
+
+        // Only bound applications, as for the log lines; the rest is counted, not shown.
+        var kept = trace.Steps.Where(s => s.App.Length == 0 || _backend.Apps.Any(a => string.Equals(a, s.App, StringComparison.OrdinalIgnoreCase))).ToList();
+        var text2 = OperationText.Describe(trace with { Steps = kept });
+        if (kept.Count < trace.Steps.Count)
+            text2 += "(" + (trace.Steps.Count - kept.Count).ToString(CultureInfo.InvariantCulture) + " steps in applications that are not bound were left out.)\n";
+        return (new ToolResult(text2, false), summary);
     }
 
     // ---- get_file / list_files ----

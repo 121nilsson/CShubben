@@ -1,4 +1,5 @@
 using Cshubben.Core.Data;
+using Cshubben.Core.Features.Errors;
 using Cshubben.Core.Features.Linear;
 using Cshubben.Core.Model;
 
@@ -86,6 +87,10 @@ public sealed class DemoLinearData : ILinearData
         {
             Make("API-236", "Replace the retry loop with a backoff library", "In Review", LinearStateType.Started, "maria", 3, "Platform", Array.Empty<string>(), Ago(2)),
             Make("API-229", "Audit log for role changes", "In Progress", LinearStateType.Started, "priya", 2, "Security", new[] { "security" }, Ago(9)),
+
+            // Made from the Errors page earlier, so the demo shows an error that is already tracked.
+            Make("API-257", "binders-api: NullReferenceException · PolicyServerRuntimeRepository.cs:154", "In Progress", LinearStateType.Started, "maria", 2, "Platform", new[] { "bug" }, Ago(20))
+                with { Description = "Created from the Errors page in Cshubben.\n\n" + ErrorIssueMarker.Line(DemoErrorSource.KnownIssueMarker()) },
         });
 
         _issues.Add(Make("DOC-12", "Document webhook retry behaviour", "Done", LinearStateType.Completed, me, 4, "Docs", Array.Empty<string>(), Ago(30), Ago(30)));
@@ -141,6 +146,17 @@ public sealed class DemoLinearData : ILinearData
         }
     }
 
+    public Task<IReadOnlyList<LinearIssue>> FindIssuesContainingAsync(IReadOnlyList<string> terms, CancellationToken cancellationToken)
+    {
+        lock (_lock)
+        {
+            IReadOnlyList<LinearIssue> found = _issues.Concat(_others)
+                .Where(i => terms.Any(t => t.Length > 0 && i.Description.Contains(t, StringComparison.Ordinal)))
+                .ToList();
+            return Task.FromResult(found);
+        }
+    }
+
     public Task<IReadOnlyList<LinearTeam>> GetTeamsAsync(CancellationToken cancellationToken) =>
         Task.FromResult<IReadOnlyList<LinearTeam>>(Teams);
 
@@ -151,7 +167,8 @@ public sealed class DemoLinearData : ILinearData
         lock (_lock)
         {
             var identifier = team.Key + "-" + _nextNumber++;
-            var issue = Make(identifier, title.Trim(), "Todo", LinearStateType.Unstarted, DemoData.Viewer, priority ?? 0, "", Array.Empty<string>(), _now);
+            var issue = Make(identifier, title.Trim(), "Todo", LinearStateType.Unstarted, DemoData.Viewer, priority ?? 0, "", Array.Empty<string>(), _now)
+                with { Description = description ?? "" };
             _issues.Add(issue);
             return issue;
         }

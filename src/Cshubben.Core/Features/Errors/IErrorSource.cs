@@ -46,6 +46,13 @@ public interface IErrorSource
     /// </summary>
     Task<IReadOnlyList<NewSignature>> LoadNewSignaturesAsync(TimeSpan recent, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<NewSignature>>(Array.Empty<NewSignature>());
+
+    /// <summary>
+    /// Everything recorded for one operation (a request and the calls, exceptions and log lines it caused, in every application) near
+    /// <paramref name="around"/>. Null when the source cannot follow operations (Loki).
+    /// </summary>
+    Task<OperationTrace?> LoadOperationAsync(string operationId, DateTimeOffset around, CancellationToken cancellationToken = default) =>
+        Task.FromResult<OperationTrace?>(null);
 }
 
 /// <summary>What to read from Grafana. The caller builds it from the settings (this slice does not know about settings).</summary>

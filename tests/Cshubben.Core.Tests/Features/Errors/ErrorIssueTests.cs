@@ -53,7 +53,8 @@ public class ErrorIssueTests
     {
         var draft = ErrorIssue.Draft("api", Group("Boom", 7), GroupStatus.Ongoing, null, null, null, Now);
         Assert.Contains("**Boom** in api", draft.Description);
-        Assert.EndsWith("Created from the Errors page in Cshubben.", draft.Description);
+        Assert.Contains("Created from the Errors page in Cshubben.", draft.Description);
+        Assert.EndsWith(ErrorIssueMarker.Line(ErrorIssueMarker.For("api", Group("Boom", 7).Key)), draft.Description);
     }
 
     [Fact]

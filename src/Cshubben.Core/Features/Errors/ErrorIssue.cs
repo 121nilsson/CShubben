@@ -33,7 +33,7 @@ public static class ErrorIssue
         }
 
         var description = ErrorReport.Group(app, group, status, repo, running, firstSeenAfter, now)
-            + "\n\nCreated from the Errors page in Cshubben.";
+            + "\n\nCreated from the Errors page in Cshubben.\n\n" + ErrorIssueMarker.Line(ErrorIssueMarker.For(app, group.Key));
         return new ErrorIssueDraft(title, description, PriorityOf(group, status));
     }
 

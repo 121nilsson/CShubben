@@ -96,7 +96,8 @@ public static class ErrorPrompts
     public static ErrorPrompt WithTools(ErrorPrompt prompt) => prompt with
     {
         SystemPrompt = prompt.SystemPrompt
-            + "\n\nYou can look things up with the cshubben tools: log lines around a moment (also of other bound applications), source files, folder listings, "
+            + "\n\nYou can look things up with the cshubben tools: log lines around a moment (also of other bound applications), the whole request an error belongs to "
+            + "(get_operation: the calls it made and where it failed, across applications), source files, folder listings, "
             + "the diff between the deployed commit and the default branch, and code search. Look only when it can change your conclusion, for example to follow "
             + "a failing call into the application it calls, to read the code that a stack frame points at, or to check whether a recent change touched it. "
             + "Make at most " + ErrorToolSet.MaxCalls + " lookups and prefer few, targeted ones. Names in stack traces often lack a leading src/. "

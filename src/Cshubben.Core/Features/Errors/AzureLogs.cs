@@ -61,9 +61,9 @@ public static partial class AzureKql
     public static string ErrorLines(ErrorWindow window, string app, bool includeWarnings, int limit) =>
         "union"
         + " (AppExceptions | where AppRoleName == " + Quote(app)
-        + " | project TimeGenerated, Pod = AppRoleInstance, Level = \"Error\", ExceptionType, Message = OuterMessage, Stack = tostring(Details)),"
+        + " | project TimeGenerated, Pod = AppRoleInstance, Level = \"Error\", ExceptionType, Message = OuterMessage, Stack = tostring(Details), OperationId),"
         + " (AppTraces | where AppRoleName == " + Quote(app) + " and SeverityLevel >= " + MinSeverity(includeWarnings).ToString(CultureInfo.InvariantCulture)
-        + " | project TimeGenerated, Pod = AppRoleInstance, Level = iff(SeverityLevel >= 3, \"Error\", \"Warning\"), ExceptionType = \"\", Message, Stack = \"\")"
+        + " | project TimeGenerated, Pod = AppRoleInstance, Level = iff(SeverityLevel >= 3, \"Error\", \"Warning\"), ExceptionType = \"\", Message, Stack = \"\", OperationId)"
         + " | where TimeGenerated >= " + Time(window.Start) + " and TimeGenerated < " + Time(window.End)
         + " | top " + Math.Clamp(limit, 1, 1000).ToString(CultureInfo.InvariantCulture) + " by TimeGenerated desc";
 
@@ -76,11 +76,11 @@ public static partial class AzureKql
         var instance = string.IsNullOrEmpty(pod) ? "" : " and AppRoleInstance == " + Quote(pod);
         return "union"
             + " (AppExceptions | where AppRoleName == " + Quote(app) + instance
-            + " | project TimeGenerated, Pod = AppRoleInstance, Level = \"Error\", ExceptionType, Message = OuterMessage, Stack = \"\"),"
+            + " | project TimeGenerated, Pod = AppRoleInstance, Level = \"Error\", ExceptionType, Message = OuterMessage, Stack = \"\", OperationId),"
             + " (AppTraces | where AppRoleName == " + Quote(app) + instance
             + " | project TimeGenerated, Pod = AppRoleInstance,"
             + " Level = case(SeverityLevel >= 4, \"Critical\", SeverityLevel == 3, \"Error\", SeverityLevel == 2, \"Warning\", SeverityLevel == 1, \"Information\", \"Verbose\"),"
-            + " ExceptionType = \"\", Message, Stack = \"\")"
+            + " ExceptionType = \"\", Message, Stack = \"\", OperationId)"
             + " | where TimeGenerated >= " + Time(from) + " and TimeGenerated < " + Time(to)
             + " | top " + Math.Clamp(limit, 1, 1000).ToString(CultureInfo.InvariantCulture) + " by TimeGenerated asc";
     }
@@ -152,7 +152,7 @@ public static partial class AzureKql
         {
             if (!TryTime(Str(row, "TimeGenerated"), out var at)) continue;
             var message = Compose(Str(row, "ExceptionType"), Str(row, "Message"), Str(row, "Stack"));
-            entries.Add(new LogEntry(at, app, Str(row, "Pod") ?? "", Str(row, "Level") ?? "Error", message));
+            entries.Add(new LogEntry(at, app, Str(row, "Pod") ?? "", Str(row, "Level") ?? "Error", message, OperationOf(row)));
         }
 
         return entries.OrderBy(e => e.At).ToList();
@@ -201,6 +201,10 @@ public static partial class AzureKql
 
         return text.ToString();
     }
+
+    /// <summary>The operation id of a row, when it has a usable one.</summary>
+    private static string? OperationOf(JsonElement row) =>
+        Str(row, "OperationId") is { Length: > 0 } id && OperationIds.IsValid(id) ? id : null;
 
     private static string? Str(JsonElement element, string name) =>
         element.ValueKind == JsonValueKind.Object && element.TryGetProperty(name, out var value)
@@ -282,6 +286,14 @@ public sealed class AzureLogsErrorSource : IErrorSource
         return ErrorGrouping.Group(lines, window);
     }
 
+    public async Task<OperationTrace?> LoadOperationAsync(string operationId, DateTimeOffset around, CancellationToken cancellationToken = default)
+    {
+        if (!OperationIds.IsValid(operationId)) return null;
+        var hours = AzureKql.LookbackHours(_clock(), new ErrorWindow(around - AzureKql.OperationReach, AzureKql.OperationReach, 1));
+        var text = await RunAsync("AppRequests", AzureKql.Operation(operationId, around), AzureKql.OperationRows, cancellationToken, hours).ConfigureAwait(false);
+        return AzureKql.ParseOperation(text, operationId);
+    }
+
     public async Task<IReadOnlyList<NewSignature>> LoadNewSignaturesAsync(TimeSpan recent, CancellationToken cancellationToken = default)
     {
         var now = _clock();
@@ -324,11 +336,11 @@ public sealed class AzureLogsErrorSource : IErrorSource
         Exception? first = null;
 
         // One after the other: each is a separate query through the same connection, and a missing table must not hide the other two.
-        async Task<IReadOnlyList<T>> PartAsync<T>(string label, string table, string kql, Func<string, IReadOnlyList<T>> parse)
+        async Task<IReadOnlyList<T>> PartAsync<T>(string label, string table, string kql, Func<string, IReadOnlyList<T>> parse, int hours = 25)
         {
             try
             {
-                return parse(await RunAsync(table, kql, AzureKql.PerformanceRows, cancellationToken).ConfigureAwait(false));
+                return parse(await RunAsync(table, kql, AzureKql.PerformanceRows, cancellationToken, hours).ConfigureAwait(false));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
             {
@@ -344,7 +356,13 @@ public sealed class AzureLogsErrorSource : IErrorSource
 
         // When nothing could be read, the page shows the real failure (sign in again, no access) rather than an empty list.
         if (problems.Count == 3 && first is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
-        return new PerformanceReport(true, calls, requests, repeats, problems);
+
+        // Slower than a week ago: two more queries over eight days. A workspace that keeps less only loses this part.
+        var weekHours = AzureKql.LookbackHours(_clock(), window with { Start = window.Start - AzureKql.RegressionShift });
+        var slowerCalls = await PartAsync("slower calls", "AppDependencies", AzureKql.CallRegressions(window, app, AzureKql.PerformanceRows), AzureKql.ParseRegressions, weekHours).ConfigureAwait(false);
+        var slowerRequests = await PartAsync("slower endpoints", "AppRequests", AzureKql.RequestRegressions(window, app, AzureKql.PerformanceRows), AzureKql.ParseRegressions, weekHours).ConfigureAwait(false);
+        var slower = slowerCalls.Concat(slowerRequests).OrderByDescending(r => r.AddedMs).ToList();
+        return new PerformanceReport(true, calls, requests, repeats, problems, slower);
     }
 
     /// <summary>A cheap check for the Test connection button: counts the traces of the last hour.</summary>

@@ -88,6 +88,16 @@ public sealed class LinearClient
         return LinearMapper.ParseIssuePage(JsonRead.Path(data, "viewer", "assignedIssues")).Items;
     }
 
+    /// <summary>Issues whose description contains any of the terms (any team, any state), newest update first. None for no terms.</summary>
+    public async Task<IReadOnlyList<LinearIssue>> FindIssuesContainingAsync(IReadOnlyList<string> terms, CancellationToken cancellationToken = default)
+    {
+        ArgumentNullException.ThrowIfNull(terms);
+        var clean = terms.Where(t => !string.IsNullOrWhiteSpace(t)).Distinct(StringComparer.Ordinal).Take(50).ToList();
+        if (clean.Count == 0) return Array.Empty<LinearIssue>();
+        var data = await PostAsync(LinearQueries.IssuesContaining(clean, PageSize), cancellationToken).ConfigureAwait(false);
+        return LinearMapper.ParseIssuePage(JsonRead.Obj(data, "issues")).Items;
+    }
+
     public async Task<IReadOnlyList<LinearTeam>> GetTeamsAsync(CancellationToken cancellationToken = default)
     {
         var all = new List<LinearTeam>();

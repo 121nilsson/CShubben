@@ -45,8 +45,8 @@ public sealed record ErrorWindow(DateTimeOffset Start, TimeSpan Step, int Bucket
     }
 }
 
-/// <summary>One log line from Loki.</summary>
-public sealed record LogEntry(DateTimeOffset At, string App, string Pod, string Level, string Message);
+/// <summary>One log line. <paramref name="OperationId"/> ties it to one request across applications (Application Insights only).</summary>
+public sealed record LogEntry(DateTimeOffset At, string App, string Pod, string Level, string Message, string? OperationId = null);
 
 /// <summary>Error counts per bucket for one application. <see cref="Counts"/> has one value per bucket of the window.</summary>
 public sealed record ErrorSeries(string App, IReadOnlyList<int> Counts);

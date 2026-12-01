@@ -209,7 +209,7 @@ public class SignatureTests
     }
 
     [Fact]
-    public void A_new_error_is_a_toast_once_and_the_first_check_is_a_baseline()
+    public void A_new_error_is_a_toast_once_also_from_the_first_check()
     {
         var found = new[] { new NewSignature("binders-api", "fp1", "InvalidOperationException · B.cs:7", 3, Now.AddMinutes(-12), Now.AddMinutes(-1), 14) };
         var state = WatchSources.FromNewErrors(found, Now);
@@ -218,7 +218,7 @@ public class SignatureTests
         Assert.Equal("binders-api:fp1", only.Key);
         Assert.Equal("InvalidOperationException · B.cs:7\n3 times, first 12 min ago, not seen in the 14 days before", only.Text);
 
-        Assert.Empty(WatchDiff.NewErrors(null, state));
+        Assert.Single(WatchDiff.NewErrors(null, state));
         var e = Assert.Single(WatchDiff.NewErrors(Array.Empty<WatchedNewError>(), state));
         Assert.Equal(NotificationKind.NewError, e.Kind);
         Assert.Equal("new-error:binders-api:fp1", e.Key);

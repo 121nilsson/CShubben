@@ -29,11 +29,11 @@ public static partial class AzureKql
         var filter = app is null ? " | where isnotempty(AppRoleName)" : " | where AppRoleName == " + Quote(app);
         return "union"
             + " (AppExceptions" + filter
-            + " | project TimeGenerated, App = AppRoleName, Pod = AppRoleInstance, Level = \"Error\", ExceptionType, Message = OuterMessage, Stack = tostring(Details),"
+            + " | project TimeGenerated, App = AppRoleName, Pod = AppRoleInstance, Level = \"Error\", ExceptionType, Message = OuterMessage, Stack = tostring(Details), OperationId,"
             + " Signature = strcat(\"x|\", iff(isempty(ProblemId), strcat(ExceptionType, \"|\", OuterMethod), ProblemId))),"
             + " (AppTraces" + filter + " and SeverityLevel >= " + MinSeverity(includeWarnings).ToString(CultureInfo.InvariantCulture)
             + " | extend Template = coalesce(tostring(Properties.OriginalFormat), tostring(Properties['{OriginalFormat}']))"
-            + " | project TimeGenerated, App = AppRoleName, Pod = AppRoleInstance, Level = iff(SeverityLevel >= 3, \"Error\", \"Warning\"), ExceptionType = \"\", Message, Stack = \"\","
+            + " | project TimeGenerated, App = AppRoleName, Pod = AppRoleInstance, Level = iff(SeverityLevel >= 3, \"Error\", \"Warning\"), ExceptionType = \"\", Message, Stack = \"\", OperationId,"
             + " Signature = iff(isnotempty(Template), strcat(\"t|\", Template),"
             + " strcat(\"" + TextSignature + "\", substring(replace_regex(replace_regex(Message, @'[0-9a-fA-F]{8}(-[0-9a-fA-F]{4}){3}-[0-9a-fA-F]{12}', '<id>'), @'[0-9]+', '<n>'), 0, 200))))";
     }
@@ -53,14 +53,14 @@ public static partial class AzureKql
             + " let reach = toscalar(earlier | summarize min(TimeGenerated));"
             + " recent"
             + " | summarize Count = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated), Pods = make_set(Pod, 20),"
-            + " arg_max(TimeGenerated, App, Level, ExceptionType, Message, Stack) by Signature"
+            + " arg_max(TimeGenerated, App, Level, ExceptionType, Message, Stack, OperationId) by Signature"
             + " | join kind=leftouter (recent | make-series Buckets = count() default = 0 on TimeGenerated from " + Time(window.Start)
             + " to " + Time(window.End) + " step " + step + "s by Signature) on Signature"
             + " | join kind=leftouter (earlier | summarize FirstBefore = min(TimeGenerated), LastBefore = max(TimeGenerated) by Signature) on Signature"
             + " | extend Reach = reach, Seen = isnotnull(LastBefore)"
             + " | order by Seen asc, Count desc"
             + " | take " + Math.Clamp(limit, 1, 1000).ToString(CultureInfo.InvariantCulture)
-            + " | project App, Signature, Count, FirstSeen, LastSeen, Pods, Level, ExceptionType, Message, Stack, Buckets, FirstBefore, LastBefore, Reach";
+            + " | project App, Signature, Count, FirstSeen, LastSeen, Pods, Level, ExceptionType, Message, Stack, OperationId, Buckets, FirstBefore, LastBefore, Reach";
     }
 
     /// <summary>
@@ -76,7 +76,7 @@ public static partial class AzureKql
             + " let reach = toscalar(earlier | summarize min(TimeGenerated));"
             + " errors | where TimeGenerated >= " + Time(since) + " and Signature !startswith \"" + TextSignature + "\""
             + " | summarize Count = count(), FirstSeen = min(TimeGenerated), LastSeen = max(TimeGenerated),"
-            + " arg_max(TimeGenerated, Pod, Level, ExceptionType, Message, Stack) by App, Signature"
+            + " arg_max(TimeGenerated, Pod, Level, ExceptionType, Message, Stack, OperationId) by App, Signature"
             + " | join kind=leftanti (earlier | distinct App, Signature) on App, Signature"
             + " | extend Reach = reach"
             + " | order by FirstSeen desc"
@@ -102,7 +102,7 @@ public static partial class AzureKql
             var pods = Strings(row, "Pods");
             var pod = Str(row, "Pod") ?? (pods.Count > 0 ? pods[0] : "");
             var message = Compose(Str(row, "ExceptionType"), Str(row, "Message"), Str(row, "Stack"));
-            var sample = new LogEntry(last, rowApp, pod, Str(row, "Level") ?? "Error", message);
+            var sample = new LogEntry(last, rowApp, pod, Str(row, "Level") ?? "Error", message, OperationOf(row));
             var counts = window is null ? Array.Empty<int>() : Numbers(row, "Buckets", window.Buckets);
             rows.Add(new SignatureRow(rowApp, signature, count, first, last, pods, sample, counts, OptionalTime(row, "FirstBefore"), OptionalTime(row, "LastBefore")));
         }

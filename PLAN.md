@@ -121,6 +121,22 @@ Built:
   Tools: `get_log_lines`, `get_file`, `list_files`, `get_diff`, `search_code`; they run with the app's own access so Claude never holds credentials.
   Limits: 12 lookups, 12 000 characters per answer, 60 000 in total; only bound apps and repos; no `..`. The panel lists what Claude looked up, or says why it did not (`ToolStatus`): the tool server could not start (with the reason), Claude Code never connected to it (`McpToolHost.Connections` is 0), or it connected and chose not to look.
 
+- **Closing the loop** (`SuspectCommits.cs`, `KnownIssues.cs`, `ReleaseHealth.cs`, `OperationTrace.cs` in Core; `Services/ErrorLoop.cs`, `ErrorSuspectsPanel`, `ErrorOperationPanel`):
+  - **Suspect changes**: for an error that is new, back, first seen after a deploy, or rising with a spike, the commits between the deployment before and
+    the one it came with (GitHub compare, then each commit, at most 15) are scored against the application frames of its stack trace: the top frame's
+    file +5, another frame's file +3, a changed line within 3 lines of the frame's line +4, a file in the same folder +1; the PR number comes from the
+    message ("(#123)" or "Merge pull request #123"). Shown in the error's details with Open pull request / Open commit, and given to Claude's analysis and first look.
+  - **Known issue**: an issue made from an error ends with "Error fingerprint: `cshubben-error-<12 hex>`" (a hash of app and group key, no log text);
+    the page looks up all groups of an app in one Linear query (`issues(filter: { or: [{ description: { contains } }] })`) and shows "API-257 · In Progress"
+    on the error; an open issue replaces "Create Linear issue", a closed one is shown in warning colour ("closed, but the error is still happening").
+  - **Release health**: under the app chart, per deploy of the window: errors per hour in the 2 h before and after (cut at neighbouring deploys), Worse
+    (twice the expected count, at least 3, above 3 Poisson σ) / Better (halved, at least 6 before) / No change / Too early (under 20 min), and how many new
+    or returned errors came with it. Also one line per deploy in Claude's evidence.
+  - **The whole request**: log lines from Azure carry `OperationId`; "Show the whole request" lists requests, calls, exceptions and log lines of that
+    operation across apps (±1 h) with offsets; Claude's lookup tool `get_operation` (bound apps only).
+  - **Slower than a week ago**: calls (normalised text) and endpoints whose p95 grew by 25 % and 50 ms (calls) / 100 ms (endpoints) against the same 24 h a
+    week before, both sides at least 20 calls, ranked by (average now - average then) × calls; in the Slow calls card and `get_slow_queries section=slower`.
+  - **Toasts at start**: the first errors check reports spikes that began in the last 30 min, and new errors (the seen-set prevents repeats).
 - **Local clones** are one setting for the app (`AppSettings.ClonesFolder`, Settings → Data; read from the older `Errors.RepoRoot` once). "Analyse with code" (Errors, slow calls) and **"Review with code"** (Claude review panel, after a first review) check a commit out of them into a temporary worktree (`CodeCheckout`); a review checks out the head of the pull request and fetches `refs/pull/<n>/head` when the clone lacks it (forks).
 - **Slow calls** (Azure Monitor only; `AzureKql.Performance.cs`, `PerformanceText`, `ErrorPerformanceCard`): a collapsed card per application, read on open (three queries: `AppDependencies` by normalised text with p50/p95/total, `AppRequests` by endpoint, and the same call made 10+ times inside one request = loop / N+1). Also the Claude lookup tool `get_slow_queries`. Not verified against a real workspace: whether the MCP tool restricts `table`, and whether the apps send dependency telemetry.
 
@@ -137,7 +153,7 @@ Built:
 Not built, in this order: (1) a way to export the rated triages (the score and examples are built, see above)
 ; (2) trace or operation id on
 `LogEntry` to follow one request across pods; (4) rule-based classes with their own action (e.g. the missing `backend_role` claim: the fix is a PolicyServer
-change, not code); (5) a spike that is already running when the app starts gives no toast; (6) the narrow (640 px) detail view and the issue button have not
+change, not code); (5) done: a spike that began up to 30 min before the first check is reported; (6) the narrow (640 px) detail view and the issue button have not
 been photographed.
 
 ## Claude on a pull request (PR #22, landed with #23: `PrContext`, `PrTools`, `PrAssist`)
@@ -166,6 +182,8 @@ No real token existed in the sandbox, so none of these have been seen working:
 - `Cshubben.exe --smoke`, or the manual `live-smoke` workflow (environment `live-smoke`, secrets `SMOKE_GITHUB_TOKEN`, `SMOKE_LINEAR_KEY`), for live GitHub,
   Linear and Claude CLI discovery.
 - Writes to GitHub (merge, review submit, suggestions), tray, toasts, autostart, the Velopack release and update flow.
+- Closing the loop: the Linear `IssueFilter` with `or` and `description.contains`; the GitHub compare and commit reads against a real repository
+  (rate limits with 15 commit reads); whether workspace rows carry `OperationId` and the four-table operation query; the 8-day regression queries.
 - Errors signatures: whether the MCP tool accepts `let`, `materialize`, `make-series`, `arg_max` next to other aggregates and 14 days of `hours`; whether
   dynamic columns come back as arrays or strings (both are read); whether the apps send `OriginalFormat`; what the 14 day query costs every 5 minutes.
 - Errors: the Loki and KQL queries for lines around an error, Azure's 170 h lookback and the retention probe, deployments that went `inactive`, the spike toast.

@@ -131,7 +131,7 @@ static class BackgroundWatch
                 var snapshot = await PageCaches.Errors.GetAsync(key, PageCaches.ErrorsTtl, () => source.LoadAsync(timeout.Token)).ConfigureAwait(false);
                 var state = WatchSources.FromErrors(snapshot);
                 WatchSignals.SetSpikes(state);
-                var events = WatchDiff.Errors(_errorsBefore, state);
+                var events = WatchDiff.Errors(_errorsBefore, state, DateTimeOffset.UtcNow);
                 _errorsBefore = state;
                 if (events.Count > 0 && settings.Errors.AutoTriage) events = await AddTriageAsync(events, snapshot, source, key, settings, services).ConfigureAwait(false);
                 NotificationsHub.OnExtra(events, settings);

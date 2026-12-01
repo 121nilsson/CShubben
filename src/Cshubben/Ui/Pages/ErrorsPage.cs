@@ -101,8 +101,17 @@ sealed class ErrorsPage : Component<PageContext>
             async ct => resolved is { } r && snapshot is not null ? await ErrorsServices.LastWeekAsync(r.Source, r.Key, snapshot.Window, ct) : null,
             new object[] { sourceKey, tick, snapshot?.Window.End.ToUnixTimeSeconds() ?? 0L });
 
+        // Which errors already have a Linear issue (made from this page before): one query per application, a bonus like the deployments.
+        var foundGroups = Parts.Peek(groups);
+        var known = UseResource<IReadOnlyDictionary<string, KnownIssue>>(
+            async ct => selected is null || foundGroups is null
+                ? new Dictionary<string, KnownIssue>()
+                : await ErrorLoop.KnownIssuesAsync(selected.App, foundGroups, ct),
+            new object[] { sourceKey, selected?.App ?? "", foundGroups?.Count ?? -1, tick });
+
         void Refresh()
         {
+            if (selected is not null) ErrorLoop.ForgetIssues(selected.App);
             if (resolved is { } r)
             {
                 PageCaches.Errors.Remove(r.Key);
@@ -168,7 +177,7 @@ sealed class ErrorsPage : Component<PageContext>
                 var list = AppList(snapshot, selected, Pick, quietOpen, setQuietOpen);
                 var detail = selected is null
                     ? Card(Kit.Muted("Pick an application."))
-                    : Detail(ctx, errors, resolved.Value.Source, resolved.Value.Key, snapshot, selected, groups, deploys, Parts.Peek(lastWeek), resolved?.Source.LineLimit ?? GroupSampling.MaxLines, resolved?.Source.IsDemo == true, now, Refresh, expanded, setExpanded, sort, setSort);
+                    : Detail(ctx, errors, resolved.Value.Source, resolved.Value.Key, snapshot, selected, groups, deploys, Parts.Peek(lastWeek), Parts.Peek(known), resolved?.Source.LineLimit ?? GroupSampling.MaxLines, resolved?.Source.IsDemo == true, now, Refresh, expanded, setExpanded, sort, setSort);
 
                 if (narrow)
                 {
@@ -307,6 +316,7 @@ sealed class ErrorsPage : Component<PageContext>
         AsyncValue<IReadOnlyList<ErrorGroup>> groups,
         AsyncValue<IReadOnlyList<DeployedVersion>> deployments,
         LastWeekLogs? lastWeek,
+        IReadOnlyDictionary<string, KnownIssue>? known,
         int lineLimit,
         bool demo,
         DateTimeOffset now,
@@ -386,6 +396,8 @@ sealed class ErrorsPage : Component<PageContext>
                 .SubtleButton().AutomationName("Copy a summary of " + app.App))
             with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 4 };
 
+        var releases = Releases(ReleaseHealth.Build(app.Counts, window, deploys, found, now), repo, now);
+
         var timings = Component<ErrorPerformanceCard, ErrorPerformanceProps>(
             new ErrorPerformanceProps(ctx.Services, errors, source, sourceKey, app.App, demo, ctx.OpenSettings)).WithKey("perf|" + app.App);
 
@@ -398,6 +410,7 @@ sealed class ErrorsPage : Component<PageContext>
             triageCard,
             bindBanner,
             chart.Margin(0, 4, 0, 0),
+            releases,
             app.Total == 0 ? null : overviewActions));
 
         Element list;
@@ -428,12 +441,43 @@ sealed class ErrorsPage : Component<PageContext>
                     : Kit.Muted("ⓘ Showing the newest " + lineLimit + " log lines. Older errors are counted in the chart but not listed here, and \"new\" is not shown.").TextWrapping(),
             };
             items.AddRange(ordered.Select(g => (Element?)GroupCard(
-                ctx.Services, errors, app, g, window, now, deploys, running, complete, evidence,
+                ctx.Services, errors, source, demo, app, g, window, now, deploys, running, complete, evidence,
+                known is not null && known.TryGetValue(g.Key, out var issue) ? issue : null,
                 expanded == g.Key, () => setExpanded(expanded == g.Key ? "" : g.Key)).WithKey(g.Key)));
             list = VStack(8, items.Where(i => i is not null).Select(i => i!).ToArray());
         }
 
         return VStack(12, overview, timings, list);
+    }
+
+    /// <summary>
+    /// "Deployments": errors per hour before and after each deployment of the window, with a verdict and how many new kinds of error it
+    /// brought. Null without deployments in the window.
+    /// </summary>
+    private static Element? Releases(IReadOnlyList<ReleaseRow> rows, string? repo, DateTimeOffset now)
+    {
+        if (rows.Count == 0) return null;
+        Element Row(ReleaseRow r)
+        {
+            var tone = r.Verdict switch { ReleaseVerdict.Worse => Tone.Danger, ReleaseVerdict.Better => Tone.Success, _ => Tone.Neutral };
+            var sha = r.Deploy.Sha.Length > 7 ? r.Deploy.Sha[..7] : r.Deploy.Sha;
+            var url = ErrorLinks.CommitUrl(repo, r.Deploy.Sha);
+            var verdict = TextBlock(ReleaseHealth.Label(r.Verdict)).FontSize(12).SemiBold()
+                .Foreground(r.Verdict is ReleaseVerdict.Worse or ReleaseVerdict.Better ? Kit.Fg(tone) : Theme.SecondaryText);
+            return FlexRow(
+                url is null ? Kit.Muted(sha) : Button(sha, () => ExternalActions.OpenUrl(url)).SubtleButton().Padding(4, 0).AutomationName("Open deployed commit " + sha),
+                Kit.Muted((r.Deploy.Creator.Length > 0 ? r.Deploy.Creator + " · " : "") + ErrorsText.Ago(r.Deploy.DeployedAt, now)),
+                Kit.Muted(ReleaseHealth.Rates(r)),
+                verdict,
+                r.NewErrors > 0
+                    ? TextBlock(r.NewErrors + (r.NewErrors == 1 ? " new error" : " new errors")).FontSize(12).SemiBold().Foreground(Kit.Fg(Tone.Warning))
+                    : null) with { Wrap = FlexWrap.Wrap, ColumnGap = 12, RowGap = 2 };
+        }
+
+        return VStack(4,
+            TextBlock("Deployments").FontSize(13).SemiBold(),
+            Kit.Muted("Errors per hour in the " + ErrorsText.Span(ReleaseHealth.Span) + " before and after each deploy.").TextWrapping(),
+            VStack(2, rows.Select(r => Row(r).WithKey("release|" + r.Deploy.Sha + "|" + r.Deploy.DeployedAt.ToUnixTimeSeconds())).ToArray()));
     }
 
     /// <summary>"Sort: Most frequent · Last seen · First seen · Trending up". The chosen one is a plain bordered button: blue is kept for selection of an application.</summary>
@@ -460,6 +504,8 @@ sealed class ErrorsPage : Component<PageContext>
     private static Element GroupCard(
         AppServices services,
         ErrorsSettings errors,
+        IErrorSource source,
+        bool demo,
         AppSpike app,
         ErrorGroup group,
         ErrorWindow window,
@@ -468,6 +514,7 @@ sealed class ErrorsPage : Component<PageContext>
         DeployedVersion? running,
         bool complete,
         ErrorEvidence evidence,
+        KnownIssue? issue,
         bool open,
         Action toggle)
     {
@@ -493,7 +540,7 @@ sealed class ErrorsPage : Component<PageContext>
                 location is null
                     ? null
                     : TextBlock(location).FontFamily(mono).FontSize(12).Foreground(Theme.SecondaryText)).Grid(column: 0),
-            HStack(12, Badges(status, group.Count)).VAlign(VerticalAlignment.Top).Margin(12, 0, 0, 0).Grid(column: 1));
+            HStack(12, Badges(status, group.Count, issue)).VAlign(VerticalAlignment.Top).Margin(12, 0, 0, 0).Grid(column: 1));
 
         // The chart zooms in on when this error happened, so a short burst is not one bar among 72.
         var zoom = ErrorZoom.Around(group.Counts, window, group.FirstSeen, group.LastSeen);
@@ -526,16 +573,25 @@ sealed class ErrorsPage : Component<PageContext>
             firstSeenAfter is null ? null : Kit.Muted(ErrorsText.DeployLine("First seen", firstSeenAfter)).TextWrapping(),
             meta,
             toggleButton,
-            open ? Details(services, errors, app, group, now, status, firstSeenAfter, running, evidence.ForGroup(status, firstSeenAfter)) : null));
+            open ? Details(services, errors, source, demo, app, group, now, status, firstSeenAfter, running, deploys, issue, evidence.ForGroup(status, firstSeenAfter, issue)) : null));
 
         return body.WithKey(group.Key);
     }
 
     /// <summary>The pills at the top right of an error: "New", "Back" or "Rising" when that is so (quiet otherwise), and how many errors.</summary>
-    private static Element[] Badges(GroupStatus status, int count)
+    private static Element[] Badges(GroupStatus status, int count, KnownIssue? issue)
     {
         // Plain text, not pills: only "Rising" and "New" carry a color, and the count is muted.
         var badges = new List<Element>();
+        if (issue is not null)
+        {
+            // A closed issue with the error still there is worth a color: the fix did not work or is not deployed.
+            badges.Add(Button(ErrorIssueMarker.Label(issue), () => ExternalActions.OpenUrl(issue.Url)).SubtleButton().Padding(6, 0)
+                .Foreground(issue.Done ? Kit.Fg(Tone.Warning) : Theme.SecondaryText)
+                .ToolTip(issue.Done ? "The issue is closed, but the error is still happening." : issue.Title)
+                .AutomationName("Linear issue " + issue.Identifier + ", " + issue.State + (issue.Done ? ", closed while the error goes on" : "")));
+        }
+
         if (status is GroupStatus.New or GroupStatus.Returned) badges.Add(TextBlock(GroupStatuses.Label(status)).FontSize(12).SemiBold().Foreground(Kit.Fg(Tone.Warning)));
         else if (status == GroupStatus.Rising) badges.Add(TextBlock("Rising").FontSize(12).SemiBold().Foreground(Kit.Fg(Tone.Danger)));
         badges.Add(Kit.Muted(count + (count == 1 ? " error" : " errors")));
@@ -546,12 +602,16 @@ sealed class ErrorsPage : Component<PageContext>
     private static Element Details(
         AppServices services,
         ErrorsSettings errors,
+        IErrorSource source,
+        bool demo,
         AppSpike app,
         ErrorGroup group,
         DateTimeOffset now,
         GroupStatus status,
         DeployLink? firstSeenAfter,
         DeployedVersion? running,
+        IReadOnlyList<DeployedVersion> deploys,
+        KnownIssue? known,
         ErrorEvidence evidence)
     {
         const string mono = "Cascadia Mono, Consolas";
@@ -582,7 +642,16 @@ sealed class ErrorsPage : Component<PageContext>
             with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 4 };
 
         var issueDraft = ErrorIssue.Draft(app.App, group, status, repo, running, firstSeenAfter, now);
-        var issue = Component<ErrorIssueButton, ErrorIssueProps>(new ErrorIssueProps(issueDraft, app.App + "|" + group.Key)).WithKey("issue|" + app.App + "|" + group.Key);
+        var issue = Component<ErrorIssueButton, ErrorIssueProps>(new ErrorIssueProps(issueDraft, app.App + "|" + group.Key, known, app.App)).WithKey("issue|" + app.App + "|" + group.Key);
+
+        // The change that probably caused it, when the error came with a deployment; and the whole request of the latest line.
+        var suspectsAt = SuspectCommits.When(group, status, evidence.Onset, firstSeenAfter);
+        var suspects = suspectsAt is { } at
+            ? Component<ErrorSuspectsPanel, ErrorSuspectsProps>(new ErrorSuspectsProps(services, errors, app.App, group, at, deploys, demo)).WithKey("suspects|" + group.Key)
+            : null;
+        var request = latest?.OperationId is { } operation
+            ? Component<ErrorOperationPanel, ErrorOperationProps>(new ErrorOperationProps(source, operation, latest.At)).WithKey("operation|" + operation)
+            : null;
 
         Element? trace = null;
         if (latest is not null)
@@ -612,7 +681,7 @@ sealed class ErrorsPage : Component<PageContext>
 
         var analysis = ErrorAnalysisPanel.Build(new ErrorAnalysisProps(services, errors, app, group, evidence)).WithKey("analysis|" + group.Key);
 
-        return Border(FlexColumn(analysis, where, actions, issue, trace, occurrences, pods) with { RowGap = 12 })
+        return Border(FlexColumn(analysis, suspects, where, actions, issue, request, trace, occurrences, pods) with { RowGap = 12 })
             .Padding(0, 6, 0, 0);
     }
 }

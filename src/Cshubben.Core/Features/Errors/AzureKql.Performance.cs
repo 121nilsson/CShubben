@@ -75,6 +75,73 @@ public static partial class AzureKql
         + " | summarize Requests = count(), AvgCalls = avg(Calls), MaxCalls = max(Calls), AvgMs = avg(Ms), Total = sum(Ms) by Request, Type, Target, Text"
         + " | top " + RowCap(limit) + " by Total desc";
 
+    /// <summary>What "a week ago" is for <see cref="CallRegressions"/> and <see cref="RequestRegressions"/>: the same hours, so the time of day and week match.</summary>
+    public static readonly TimeSpan RegressionShift = TimeSpan.FromDays(7);
+
+    /// <summary>Fewest calls in each period for a comparison to count (fewer is noise).</summary>
+    public const int RegressionMinCount = 20;
+
+    /// <summary>The p95 must have grown by at least this factor...</summary>
+    public const double RegressionFactor = 1.25;
+
+    /// <summary>...and by at least this many milliseconds (calls), or <see cref="RegressionMinRequestMs"/> (endpoints).</summary>
+    public const double RegressionMinCallMs = 50;
+
+    public const double RegressionMinRequestMs = 100;
+
+    private static string WeekAgo(string table, ErrorWindow window, string app) =>
+        table + " | where TimeGenerated >= " + Time(window.Start - RegressionShift) + " and TimeGenerated < " + Time(window.End - RegressionShift)
+        + " and AppRoleName == " + Quote(app);
+
+    /// <summary>
+    /// Calls (normalised text) whose p95 grew compared with the same 24 hours a week ago, ranked by the time the slowdown added. Only
+    /// calls made in both periods are compared: a new call is not a regression.
+    /// </summary>
+    public static string CallRegressions(ErrorWindow window, string app, int limit)
+    {
+        string Side(string scope, string suffix) =>
+            scope + " | extend Text = " + Normalised.ReplaceLineEndings("")
+            + " | summarize Count" + suffix + " = count(), Avg" + suffix + " = avg(DurationMs), P95" + suffix + " = percentile(DurationMs, 95) by Type = DependencyType, Target, Name = Text";
+        return "let now = " + Side(Scope("AppDependencies", window, app), "Now") + ";"
+            + " let before = " + Side(WeekAgo("AppDependencies", window, app), "Before") + ";"
+            + Compare("call", RegressionMinCallMs, limit);
+    }
+
+    /// <summary>Endpoints whose p95 grew compared with the same 24 hours a week ago, as <see cref="CallRegressions"/>.</summary>
+    public static string RequestRegressions(ErrorWindow window, string app, int limit)
+    {
+        string Side(string scope, string suffix) =>
+            scope + " | summarize Count" + suffix + " = count(), Avg" + suffix + " = avg(DurationMs), P95" + suffix + " = percentile(DurationMs, 95) by Name"
+            + " | extend Type = \"\", Target = \"\"";
+        return "let now = " + Side(Scope("AppRequests", window, app), "Now") + ";"
+            + " let before = " + Side(WeekAgo("AppRequests", window, app), "Before") + ";"
+            + Compare("endpoint", RegressionMinRequestMs, limit);
+    }
+
+    private static string Compare(string kind, double minMs, int limit) =>
+        " now | join kind=inner before on Type, Target, Name"
+        + " | extend AddedMs = (AvgNow - AvgBefore) * CountNow, Kind = \"" + kind + "\""
+        + " | where CountNow >= " + RegressionMinCount.ToString(CultureInfo.InvariantCulture) + " and CountBefore >= " + RegressionMinCount.ToString(CultureInfo.InvariantCulture)
+        + " and P95Now >= " + RegressionFactor.ToString(CultureInfo.InvariantCulture) + " * P95Before"
+        + " and P95Now - P95Before >= " + minMs.ToString(CultureInfo.InvariantCulture) + " and AddedMs > 0"
+        + " | top " + RowCap(limit) + " by AddedMs desc"
+        + " | project Kind, Type, Target, Name, CountNow, CountBefore, AvgNow, AvgBefore, P95Now, P95Before, AddedMs";
+
+    public static IReadOnlyList<SlowRegression> ParseRegressions(string text)
+    {
+        var list = new List<SlowRegression>();
+        foreach (var row in Rows(text))
+        {
+            var name = Str(row, "Name");
+            if (string.IsNullOrWhiteSpace(name)) continue;
+            list.Add(new SlowRegression(
+                Str(row, "Kind") ?? "call", Str(row, "Type") ?? "", Str(row, "Target") ?? "", name.Trim(),
+                Whole(row, "CountNow"), Whole(row, "CountBefore"), Num(row, "AvgNow"), Num(row, "AvgBefore"), Num(row, "P95Now"), Num(row, "P95Before"), Num(row, "AddedMs")));
+        }
+
+        return list;
+    }
+
     public static IReadOnlyList<SlowCall> ParseSlowCalls(string text)
     {
         var list = new List<SlowCall>();

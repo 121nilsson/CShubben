@@ -57,6 +57,8 @@ static class ErrorTriageService
                 .ForGroup(GroupStatuses.Of(top, window, now, complete), firstSeen);
             if (top.Samples is { Count: > 0 } samples)
                 evidence = evidence with { LogContext = await ErrorsServices.LogContextAsync(services, errors, spike.App, samples[0], cancellationToken).ConfigureAwait(false) };
+            if (SuspectCommits.When(top, evidence.Status, onset, firstSeen) is { } suspectsAt)
+                evidence = evidence with { Suspects = await ErrorLoop.SuspectsAsync(services, errors, spike.App, top, suspectsAt, deploys, source.IsDemo).ConfigureAwait(false) };
 
             var prompt = ErrorTriagePrompts.Build(spike.App, top, evidence, now, Store.Examples(spike.App));
             var request = new ClaudeRequest(prompt.SystemPrompt, prompt.UserPrompt)

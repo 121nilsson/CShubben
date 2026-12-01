@@ -111,6 +111,9 @@ public sealed class RealLinearData : ILinearData
         return issue;
     }
 
+    public Task<IReadOnlyList<LinearIssue>> FindIssuesContainingAsync(IReadOnlyList<string> terms, CancellationToken cancellationToken) =>
+        _client.FindIssuesContainingAsync(terms, cancellationToken);
+
     public async Task<IReadOnlyList<LinearTeam>> GetTeamsAsync(CancellationToken cancellationToken)
     {
         lock (_lock)
