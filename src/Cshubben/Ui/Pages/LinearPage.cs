@@ -234,17 +234,17 @@ sealed class LinearView : Component<LinearProps>
 
         var (openPrs, mergedPrs) = LinkedPullRequests(board, snap, data);
 
-        Element Tile(string label, int value, Tone tone, string hint) =>
-            Card(VStack(2,
+        // A tile is a label and a figure; only the one that needs you gets a color.
+        Element Tile(string label, int value, Tone tone) =>
+            Card(VStack(4,
                 Kit.Muted(label),
-                TextBlock(value.ToString()).FontSize(32).SemiBold().Foreground(value > 0 && tone != Tone.Neutral ? Kit.Fg(tone) : Theme.PrimaryText),
-                Kit.Muted(hint).TextWrapping())).Flex(grow: 1, basis: 160);
+                TextBlock(value.ToString()).FontSize(32).SemiBold().Foreground(value > 0 && tone != Tone.Neutral ? Kit.Fg(tone) : Theme.PrimaryText))).Flex(grow: 1, basis: 160);
 
         var tiles = (FlexRow(
-            Tile("In progress", groups.InProgress.Count, Tone.Neutral, "issues you are working on"),
-            Tile("Todo", groups.Todo.Count, Tone.Neutral, "ready to pick up"),
-            Tile("Out of sync", items.Count, Tone.Warning, items.Count == 0 ? "Linear and GitHub agree" : "need a look below"),
-            Tile("Done recently", groups.Done.Count, Tone.Neutral, "completed lately")) with { Wrap = FlexWrap.Wrap, ColumnGap = 12, RowGap = 12 })
+            Tile("In progress", groups.InProgress.Count, Tone.Neutral),
+            Tile("Todo", groups.Todo.Count, Tone.Neutral),
+            Tile("Out of sync", items.Count, Tone.Warning),
+            Tile("Done recently", groups.Done.Count, Tone.Neutral)) with { Wrap = FlexWrap.Wrap, ColumnGap = 12, RowGap = 12 })
             .Margin(0, 0, 0, 16);
 
         Element? statusLine = status.Length > 0
@@ -254,7 +254,7 @@ sealed class LinearView : Component<LinearProps>
         Element? reconciliation = items.Count == 0
             ? null
             : Card(FlexColumn(
-                    HStack(8, BodyStrong("Out of sync"), Kit.Pill(items.Count.ToString(), Tone.Warning)),
+                    HStack(8, BodyStrong("Out of sync"), Kit.Muted(items.Count.ToString()).VAlign(VerticalAlignment.Center)),
                     Kit.Muted("Places where a pull request and its Linear issue disagree. Each has a one-click fix.").TextWrapping(),
                     FlexColumn(items.Select((item, index) => ReconRow(
                         item, snap, data, onSelectPr, activeKey, setActiveKey, pick, setPick, busyKey, teams, run, index == 0).WithKey(item.Kind + "|" + (item.Pr is { } rp ? rp.Repo + "#" + rp.Number : "") + "|" + (item.Issue?.Id ?? ""))).ToArray()) with { RowGap = 8 })
@@ -269,7 +269,7 @@ sealed class LinearView : Component<LinearProps>
 
         Element Group(string title, string empty, IReadOnlyList<LinearIssue> issues, bool quiet, Element? footer = null) =>
             Card(FlexColumn(
-                    Kit.Heading2(title, issues.Count).Margin(0, 0, 0, 8),
+                    HStack(8, BodyStrong(title), Kit.Muted(issues.Count.ToString()).VAlign(VerticalAlignment.Center)).Margin(0, 0, 0, 8),
                     issues.Count == 0
                         ? Kit.EmptyNote(empty)
                         : FlexColumn(issues.Select(i => IssueRow(i, openPrs, mergedPrs, snap.At, onSelectPr, quiet, i.Id == selectedIssue || string.Equals(i.Identifier, selectedIssue, StringComparison.OrdinalIgnoreCase), onSelectIssue).WithKey(i.Id)).ToArray()),
@@ -332,21 +332,20 @@ sealed class LinearView : Component<LinearProps>
         var title = TextBlock(issue.Title).TextTrimming(TextTrimming.CharacterEllipsis).VAlign(VerticalAlignment.Center);
         if (quiet) title = title.Foreground(Theme.SecondaryText);
 
-        // One calm line, like a board: priority, identifier, title, up to two labels, who, how old.
-        var labelPills = issue.Labels.Take(2).Select(l => (Element)Kit.Pill(l, Tone.Neutral)).ToArray();
-        var assignee = string.IsNullOrEmpty(issue.Assignee)
-            ? (Element)Empty()
-            : Avatars.Of(issue.Assignee!, 22, issue.AssigneeAvatarUrl).ToolTip(issue.Assignee!);
+        // One calm line, like a board: priority, identifier, title, up to two labels as plain text, how old.
+        // The assignee is always you on this page, so there is no avatar. "Blocked" is the one label that keeps a pill.
+        var labels = issue.Labels.Take(2).Select(l => string.Equals(l, "Blocked", StringComparison.OrdinalIgnoreCase)
+            ? Kit.Pill(l, Tone.Warning)
+            : (Element)Kit.Muted(l).VAlign(VerticalAlignment.Center)).ToArray();
 
         var left = Grid(
-            columns: [GridSize.Px(28), GridSize.Px(76), GridSize.Star(), GridSize.Auto, GridSize.Px(30), GridSize.Px(44)],
+            columns: [GridSize.Px(28), GridSize.Px(76), GridSize.Star(), GridSize.Auto, GridSize.Px(44)],
             rows: [GridSize.Auto],
             PriorityIcon(issue.Priority).VAlign(VerticalAlignment.Center).Grid(column: 0),
             Kit.Muted(issue.Identifier).VAlign(VerticalAlignment.Center).Grid(column: 1),
             title.Grid(column: 2),
-            (FlexRow(labelPills) with { ColumnGap = 6 }).VAlign(VerticalAlignment.Center).Margin(8, 0, 4, 0).Grid(column: 3),
-            assignee.VAlign(VerticalAlignment.Center).HAlign(HorizontalAlignment.Center).Grid(column: 4),
-            Kit.Muted(Age.Format(issue.CompletedAt ?? issue.UpdatedAt, now)).HAlign(HorizontalAlignment.Right).VAlign(VerticalAlignment.Center).Grid(column: 5));
+            (FlexRow(labels) with { ColumnGap = 12 }).VAlign(VerticalAlignment.Center).Margin(8, 0, 12, 0).Grid(column: 3),
+            Kit.Muted(Age.Format(issue.CompletedAt ?? issue.UpdatedAt, now)).HAlign(HorizontalAlignment.Right).VAlign(VerticalAlignment.Center).Grid(column: 4));
 
         var chips = new List<Element>();
         if (openPrs.TryGetValue(issue.Identifier, out var open))
@@ -354,10 +353,10 @@ sealed class LinearView : Component<LinearProps>
             foreach (var pr in open)
             {
                 var id = pr.Id;
-                var tone = pr.Ci == CiState.Failure ? Tone.Danger : pr.Merge == MergeState.Conflicting ? Tone.Warning : Tone.Success;
+                // Green means open and purple means merged; nothing else is encoded in the link.
                 chips.Add(Button(
                         HStack(4,
-                            GitHubStyle.Icon(GitIcon.PullRequest, tone, 14),
+                            GitHubStyle.Icon(GitIcon.PullRequest, Tone.Success, 14),
                             TextBlock("#" + pr.Number).FontSize(12)),
                         () => onSelectPr(id))
                     .SubtleButton().ToolTip(pr.Repo + " #" + pr.Number + ": " + pr.Title).AutomationName("Open pull request " + pr.Number)
@@ -390,7 +389,7 @@ sealed class LinearView : Component<LinearProps>
                 columns: [GridSize.Star(), GridSize.Auto],
                 rows: [GridSize.Auto],
                 button.Grid(column: 0),
-                (FlexRow(chips.ToArray()) with { ColumnGap = 2 }).VAlign(VerticalAlignment.Center).Margin(4, 0, 4, 0).Grid(column: 1)))
+                (FlexRow(chips.ToArray()) with { ColumnGap = 2 }).VAlign(VerticalAlignment.Center).MinWidth(96).Margin(4, 0, 4, 0).Grid(column: 1)))
             .Selected(selected)
             .CornerRadius(6)
             .WithKey(issue.Id);
@@ -463,13 +462,13 @@ sealed class LinearView : Component<LinearProps>
                     else if (pr is not null) ExternalActions.OpenUrl(pr.Url);
                 })
                 .SubtleButton().AutomationName("Open the pull request"),
-            CopyLinkButton.For(pr?.Url),
+            CopyLinkButton.For(pr?.Url, "Copy PR link"),
         ];
 
         Element[] OpenIssue() =>
         [
             Button("Open issue", () => ExternalActions.OpenUrl(issue?.Url)).SubtleButton().AutomationName("Open the issue in Linear"),
-            CopyLinkButton.For(issue?.Url),
+            CopyLinkButton.For(issue?.Url, "Copy issue link"),
         ];
 
         // One flat wrapping row so buttons share lines instead of each group claiming its own line.
