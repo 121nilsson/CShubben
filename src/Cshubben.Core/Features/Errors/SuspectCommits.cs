@@ -15,12 +15,13 @@ public sealed record SuspectCommit(RangeCommit Commit, int Score, IReadOnlyList<
 /// The commits of the deployment an error first showed up after, ranked against its stack trace.
 /// </summary>
 /// <param name="From">The deployment before, null when there was none (then only the deployed commit itself is looked at).</param>
-/// <param name="To">The deployment the error first showed up after.</param>
+/// <param name="To">The deployment the error first showed up after; null when no deployment was known, then the commits are the default
+/// branch's changes to the stack's files in the <see cref="SuspectCommits.HistoryReach"/> before the error.</param>
 /// <param name="CommitsInRange">How many commits the deployment brought.</param>
 /// <param name="Frames">The application frames of the error that were matched against.</param>
 public sealed record SuspectReport(
     DeployedVersion? From,
-    DeployedVersion To,
+    DeployedVersion? To,
     IReadOnlyList<SuspectCommit> Suspects,
     int CommitsInRange,
     IReadOnlyList<CodeFrame> Frames);
@@ -33,6 +34,9 @@ public static class SuspectCommits
 {
     /// <summary>The most commits of one deployment that are read one by one (each costs a GitHub call).</summary>
     public const int MaxCommits = 15;
+
+    /// <summary>Without a known deployment: how far before the error the default branch's history is read.</summary>
+    public static readonly TimeSpan HistoryReach = TimeSpan.FromDays(14);
 
     /// <summary>A changed line this close to the line of a frame counts as the failing line.</summary>
     public const int NearLines = 3;
@@ -175,6 +179,35 @@ public static class SuspectCommits
         return match.Success && int.TryParse(match.Groups["n"].Value, NumberStyles.Integer, CultureInfo.InvariantCulture, out var n) ? n : null;
     }
 
+    /// <summary>
+    /// The paths to ask the commit history for when no deployment is known: the files of the top <paramref name="maxFiles"/> frames, each as
+    /// logged and with "src/" in front (build paths lose it), without repeats.
+    /// </summary>
+    public static IReadOnlyList<string> HistoryPaths(IReadOnlyList<CodeFrame> frames, int maxFiles = 3)
+    {
+        ArgumentNullException.ThrowIfNull(frames);
+        return frames
+            .Select(f => f.File.Replace('\\', '/').TrimStart('/'))
+            .Where(f => f.Length > 0)
+            .Distinct(StringComparer.OrdinalIgnoreCase)
+            .Take(maxFiles)
+            .SelectMany(f => f.StartsWith("src/", StringComparison.OrdinalIgnoreCase) ? new[] { f } : new[] { "src/" + f, f })
+            .ToList();
+    }
+
+    /// <summary>The commits of a GitHub commit list (<c>GET /commits?path=...</c>), newest first as GitHub gives them, without files.</summary>
+    public static IReadOnlyList<RangeCommit> ParseCommitList(JsonElement? answer)
+    {
+        var list = new List<RangeCommit>();
+        if (answer is not { ValueKind: JsonValueKind.Array } array) return list;
+        foreach (var c in array.EnumerateArray())
+        {
+            if (ParseCommit(c, withFiles: false) is { } commit) list.Add(commit);
+        }
+
+        return list;
+    }
+
     /// <summary>The commits of a GitHub compare answer, oldest first, without their files (the answer has the files of the whole range only).</summary>
     public static IReadOnlyList<RangeCommit> ParseCompare(JsonElement? compare)
     {
@@ -219,9 +252,11 @@ public static class SuspectCommits
     public static string Describe(SuspectReport report)
     {
         ArgumentNullException.ThrowIfNull(report);
-        var range = report.From is { } from
-            ? "deployment " + Short(report.To.Sha) + " (" + report.CommitsInRange.ToString(CultureInfo.InvariantCulture) + " commits since " + Short(from.Sha) + ")"
-            : "the deployed commit " + Short(report.To.Sha);
+        var range = report.To is not { } to
+            ? "the default branch in the " + ((int)HistoryReach.TotalDays).ToString(CultureInfo.InvariantCulture) + " days before the error (no deployment was known)"
+            : report.From is { } from
+                ? "deployment " + Short(to.Sha) + " (" + report.CommitsInRange.ToString(CultureInfo.InvariantCulture) + " commits since " + Short(from.Sha) + ")"
+                : "the deployed commit " + Short(to.Sha);
         if (report.Suspects.Count == 0)
             return "No commit in " + range + " changed a file of the stack trace.";
 

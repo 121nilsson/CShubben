@@ -32,9 +32,11 @@ sealed class ErrorSuspectsPanel : Component<ErrorSuspectsProps>
         if (Parts.Peek(resource) is not { } report) return Empty();
 
         var repo = RepoBindings.RepoForNamespace(p.Errors, p.Group.Method) ?? RepoBindings.RepoFor(p.Errors, p.App);
-        var range = report.From is { } from
-            ? "deploy " + Short(report.To.Sha) + " · " + report.CommitsInRange + (report.CommitsInRange == 1 ? " commit" : " commits") + " since " + Short(from.Sha)
-            : "deployed commit " + Short(report.To.Sha);
+        var range = report.To is not { } to
+            ? "the default branch's last " + (int)SuspectCommits.HistoryReach.TotalDays + " days before the error (no deployment found)"
+            : report.From is { } from
+                ? "deploy " + Short(to.Sha) + " · " + report.CommitsInRange + (report.CommitsInRange == 1 ? " commit" : " commits") + " since " + Short(from.Sha)
+                : "deployed commit " + Short(to.Sha);
 
         if (report.Suspects.Count == 0)
         {

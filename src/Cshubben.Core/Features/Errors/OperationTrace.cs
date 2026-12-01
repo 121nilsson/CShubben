@@ -63,6 +63,7 @@ public static partial class AzureKql
             + " | project TimeGenerated, Kind = \"trace\", App = AppRoleName,"
             + " Name = case(SeverityLevel >= 4, \"Critical\", SeverityLevel == 3, \"Error\", SeverityLevel == 2, \"Warning\", SeverityLevel == 1, \"Information\", \"Verbose\"),"
             + " DurationMs = real(null), Success = bool(null), Result = \"\", Target = \"\", Detail = substring(Message, 0, 500))"
+            + " | extend UnixMs = datetime_diff('millisecond', TimeGenerated, datetime(1970-01-01))"
             + " | top " + Math.Clamp(limit, 1, 1000).ToString(CultureInfo.InvariantCulture) + " by TimeGenerated asc";
     }
 
@@ -71,7 +72,7 @@ public static partial class AzureKql
         var steps = new List<OperationStep>();
         foreach (var row in Rows(text))
         {
-            if (!TryTime(Str(row, "TimeGenerated"), out var at)) continue;
+            if (!TryRowTime(row, out var at)) continue;
             double? duration = TryNumber(row, "DurationMs", out var ms) ? ms : null;
             bool? success = row.TryGetProperty("Success", out var s)
                 ? s.ValueKind switch
