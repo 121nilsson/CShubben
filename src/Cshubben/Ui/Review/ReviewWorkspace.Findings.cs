@@ -1,5 +1,6 @@
 using System.Globalization;
 using Cshubben.Core.Features.Claude;
+using Cshubben.Core.Features.Errors;
 using Cshubben.Core.Features.Review;
 using Cshubben.Core.Logic;
 using Cshubben.Core.Shared;
@@ -31,7 +32,14 @@ sealed partial class ReviewWorkspace
         StartFindings();
     }
 
-    private void StartFindings()
+    private void StartFindings() => StartFindings(false);
+
+    /// <summary>True when the head of the pull request can be checked out from a local clone for Claude to read.</summary>
+    private bool CodeReviewAvailable =>
+        !IntegrationServices.Claude.IsDemo && Props.Pr is not null && CodeWorktree.IsCommit(Props.Context.HeadSha)
+        && CodeCheckout.Available(AppServices.Current.Settings.ClonesFolder, Target.Repo);
+
+    private void StartFindings(bool withCode)
     {
         if (S.Findings is { Running: true }) return;
 
@@ -41,7 +49,11 @@ sealed partial class ReviewWorkspace
         var pr = Props.Pr;
         var prompt = FindingsPrompts.Build(title, description, files, FindingOutcomes.Store.Examples(Target.Repo));
 
-        Update(s => s with { Findings = new FindingsState { Running = true, Note = NoteFor(prompt) } });
+        Update(s => s with { Findings = new FindingsState { Running = true, WithCode = withCode, Note = NoteFor(prompt) } });
+        var headSha = Props.Context.HeadSha;
+        var repo = Target.Repo;
+        var number = Target.Number;
+        var clonesFolder = AppServices.Current.Settings.ClonesFolder;
         Run(async () =>
         {
             ClaudeResult result;
@@ -94,14 +106,40 @@ sealed partial class ReviewWorkspace
                     }
                 }
 
+                // Review with code: the head of the pull request in a temporary worktree that Claude may read (Read, Grep, Glob; nothing else).
+                CodeCheckout? checkout = null;
+                string? checkoutFailure = null;
+                if (withCode)
+                {
+                    try
+                    {
+                        checkout = await CodeCheckout.OpenAsync(clonesFolder, repo, headSha, _ => { }, CancellationToken.None, CodeWorktree.PullRef(number));
+                        request = request with
+                        {
+                            SystemPrompt = request.SystemPrompt + "\n\n" + CodeWorktree.ReviewPromptRules(repo, checkout.Sha, ClaudeCodeAccess.DefaultMaxTurns),
+                            Code = new ClaudeCodeAccess(checkout.Folder),
+                        };
+                        var codeNote = "the code of " + repo + " at the head " + checkout.Sha[..7] + " (Read, Grep and Glob in a temporary checkout; at most "
+                            + ClaudeCodeAccess.DefaultMaxTurns + " steps and $" + ClaudeCodeAccess.DefaultBudgetUsd.ToString("0.00", CultureInfo.InvariantCulture) + ")";
+                        basis = string.IsNullOrEmpty(basis) ? codeNote : basis.TrimEnd('.') + "; " + codeNote;
+                    }
+                    catch (CodeCheckoutException ex)
+                    {
+                        checkoutFailure = ex.Message;
+                    }
+                }
+
                 try
                 {
-                    result = await claude.RunAsync(request, CancellationToken.None);
+                    result = checkoutFailure is null
+                        ? await claude.RunAsync(request, CancellationToken.None)
+                        : ClaudeResult.Fail(ClaudeErrorKind.Failed, "The code could not be checked out: " + checkoutFailure, "", TimeSpan.Zero);
                 }
                 finally
                 {
                     connections = host?.Connections ?? 0;
                     host?.Dispose();
+                    checkout?.Dispose();
                 }
 
                 lookups = ToolStatus.Describe(tools is not null, startFailure, connections, tools is null ? null : PrToolSet.Describe(tools.Calls));
@@ -208,7 +246,9 @@ sealed partial class ReviewWorkspace
         var body = new List<Element?>();
         if (state.Running)
         {
-            body.Add(Parts.Busy("Claude is reading the diff… this can take a few minutes for a big pull request."));
+            body.Add(Parts.Busy(state.WithCode
+                ? "Checking the pull request out and letting Claude read the diff and the code around it… this can take several minutes."
+                : "Claude is reading the diff… this can take a few minutes for a big pull request."));
         }
         else if (state.Error.Length > 0)
         {
@@ -253,6 +293,11 @@ sealed partial class ReviewWorkspace
                     .VAlign(VerticalAlignment.Center).Grid(column: 0),
                 HStack(4,
                     Button(state.Running ? "Working…" : "Review again", StartFindings).SubtleButton().IsEnabled(!state.Running && claude.IsAvailable).AutomationName("Run the Claude review again"),
+                    CodeReviewAvailable
+                        ? Button("Review with code", () => StartFindings(true)).SubtleButton().IsEnabled(!state.Running && claude.IsAvailable)
+                            .ToolTip("Checks the head of the pull request out of your local clone into a temporary folder and lets Claude read the code around the diff (read only). Slower and costs more.")
+                            .AutomationName("Review again with Claude reading the code of the pull request")
+                        : null,
                     Button("Close", Close).SubtleButton().AutomationName("Close the Claude review")).Grid(column: 1)),
             unavailable,
             state.Note.Length > 0 ? Kit.Muted(state.Note).TextWrapping() : null,

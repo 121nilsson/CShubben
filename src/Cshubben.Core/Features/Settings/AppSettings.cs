@@ -80,6 +80,12 @@ public sealed record AppSettings
     /// </summary>
     public bool AllowGitHubWrites { get; init; }
 
+    /// <summary>
+    /// Folder with local clones of the repositories (one sub folder per repository). Claude can read a commit checked out from them into a
+    /// temporary worktree: the deployed code in Errors, the head of a pull request in a review. Empty means not set.
+    /// </summary>
+    public string ClonesFolder { get; init; } = "";
+
     /// <summary>The Errors module (error spikes from Grafana logs, tied to deploys). Off by default.</summary>
     public ErrorsSettings Errors { get; init; } = new();
 
@@ -103,6 +109,8 @@ public sealed record AppSettings
         Theme = ThemeChoice.Normalize(Theme),
         RefreshSeconds = RefreshSeconds < 15 || RefreshSeconds > 3600 ? DefaultRefreshSeconds : RefreshSeconds,
         NotesDirectory = NotesDirectory?.Trim() ?? "",
+        // Older settings kept the folder under Errors.
+        ClonesFolder = string.IsNullOrWhiteSpace(ClonesFolder) ? (Errors?.RepoRoot?.Trim() ?? "") : ClonesFolder.Trim(),
         Errors = (Errors ?? new ErrorsSettings()).Sanitized(),
     };
 }

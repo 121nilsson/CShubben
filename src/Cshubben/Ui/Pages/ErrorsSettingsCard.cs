@@ -29,7 +29,6 @@ sealed class ErrorsSettingsCard : Component<PageContext>
         var (tokenInput, setTokenInput) = UseState("");
         var (urlInput, setUrlInput) = UseState(errors.GrafanaUrl);
         var (urlError, setUrlError) = UseState("");
-        var (rootInput, setRootInput) = UseState(errors.RepoRoot);
         var (appInput, setAppInput) = UseState("");
         var (repoInput, setRepoInput) = UseState("");
         var (prefixInput, setPrefixInput) = UseState("");
@@ -318,12 +317,9 @@ sealed class ErrorsSettingsCard : Component<PageContext>
         var rootRows = new Element[]
         {
             BodyStrong("Local clones"),
-            FlexRow(
-                TextBox(rootInput, setRootInput, placeholderText: "Folder with your clones, e.g. D:\\src")
-                    .Flex(grow: 1, shrink: 1, basis: 0).MinWidth(120),
-                Button("Save", () => Save(errors with { RepoRoot = rootInput.Trim() }))
-                    .IsEnabled(rootInput.Trim() != errors.RepoRoot).Flex(shrink: 0)) with { ColumnGap = 8 },
-            Kit.Muted("Optional. One sub folder per repository. Used later for deeper analysis; nothing is read from it yet.").TextWrapping(),
+            Kit.Muted(settings.ClonesFolder.Length == 0
+                ? "Set the folder with your clones under Data to let Claude read the deployed code (\"Analyse with code\")."
+                : "Claude reads the deployed code from the clones in " + settings.ClonesFolder + " (set under Data).").TextWrapping(),
         };
 
         var shareRows = new Element[]

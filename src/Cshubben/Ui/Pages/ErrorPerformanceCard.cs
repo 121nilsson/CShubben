@@ -55,7 +55,7 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
         var (stage, setStage) = UseState("", true);
         var (all, setAll) = UseState(false);
         var boundRepo = RepoBindings.RepoFor(props.Errors, props.App);
-        var deepAvailable = !claude.IsDemo && boundRepo is not null && CodeCheckout.Available(props.Errors, boundRepo);
+        var deepAvailable = !claude.IsDemo && boundRepo is not null && CodeCheckout.Available(props.Services.Settings.ClonesFolder, boundRepo);
 
         async Task Analyse(bool deep)
         {
@@ -109,7 +109,7 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
                         setStage("Finding the deployed version of " + repo + "…");
                         var deploys = await ErrorsServices.DeploysAsync(props.Services, errors, props.SourceKey, props.App, props.Demo, CancellationToken.None);
                         var sha = DeployCorrelation.Before(deploys, DateTimeOffset.UtcNow)?.Sha;
-                        checkout = await CodeCheckout.OpenAsync(errors, repo, sha, setStage, CancellationToken.None);
+                        checkout = await CodeCheckout.OpenAsync(props.Services.Settings.ClonesFolder, repo, sha, setStage, CancellationToken.None);
                         request = request with
                         {
                             SystemPrompt = request.SystemPrompt + "\n\n" + CodeWorktree.PromptRules(repo, checkout.Sha, ClaudeCodeAccess.DefaultMaxTurns),

@@ -49,6 +49,7 @@ sealed class SettingsPage : Component<PageContext>
         var (repoFilter, setRepoFilter) = UseState("");
         var (personInput, setPersonInput) = UseState("");
         var (notesDirInput, setNotesDirInput) = UseState(settings.NotesDirectory);
+        var (clonesInput, setClonesInput) = UseState(settings.ClonesFolder);
         var (diagReport, setDiagReport) = UseState<DiagnosticReport?>(null, true);
         var (diagRunning, setDiagRunning) = UseState(false, true);
 
@@ -339,6 +340,14 @@ sealed class SettingsPage : Component<PageContext>
             Kit.Muted(notesDefault
                 ? "Using the default folder. A custom folder applies after you restart the app."
                 : "A custom folder applies after you restart the app. Existing notes are not moved."),
+            Row("Local clones", Text(settings.ClonesFolder.Length == 0 ? "Not set" : settings.ClonesFolder).IsTextSelectionEnabled()),
+            HStack(8,
+                TextBox(clonesInput, setClonesInput, placeholderText: "Folder with your clones, e.g. D:\\src").MinWidth(320),
+                // The older Errors setting is cleared, so emptying this field really turns it off.
+                Button("Save", () => Save(settings with { ClonesFolder = clonesInput.Trim(), Errors = settings.Errors with { RepoRoot = "" } }))
+                    .IsEnabled(clonesInput.Trim() != settings.ClonesFolder)),
+            Kit.Muted("Optional. One sub folder per repository (name, owner/name or owner-name). \"Analyse with code\" in Errors and \"Review with code\" check a commit out "
+                + "from these clones into a temporary folder for Claude to read; your own working tree is never touched.").TextWrapping(),
             Row("Settings file", Text(services.ForcedDemo ? "Not saved in demo mode" : System.IO.Path.Combine(services.DataFolder, "settings.json")).IsTextSelectionEnabled()),
             HStack(8,
                 Button("Open data folder", () => Shell.OpenFolder(services.DataFolder)).IsEnabled(!services.ForcedDemo)));

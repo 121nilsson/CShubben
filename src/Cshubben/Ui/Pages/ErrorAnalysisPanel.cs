@@ -68,7 +68,7 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
 
         // The deeper analysis needs a local clone of the bound repository (Settings: local clones folder) to check the deployed commit out of.
         var boundRepo = RepoBindings.RepoForNamespace(errors, group.Method) ?? RepoBindings.RepoFor(errors, app.App);
-        var deepAvailable = !claude.IsDemo && boundRepo is not null && CodeCheckout.Available(errors, boundRepo);
+        var deepAvailable = !claude.IsDemo && boundRepo is not null && CodeCheckout.Available(services.Settings.ClonesFolder, boundRepo);
 
         async Task Run(bool deep)
         {
@@ -147,7 +147,7 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                     try
                     {
                         if (repo is null) throw new CodeCheckoutException("No repository is bound to this application, so there is no code to check out.");
-                        checkout = await CodeCheckout.OpenAsync(errors, repo, context?.Deployed?.Sha, setStage, CancellationToken.None);
+                        checkout = await CodeCheckout.OpenAsync(services.Settings.ClonesFolder, repo, context?.Deployed?.Sha, setStage, CancellationToken.None);
                         request = request with
                         {
                             SystemPrompt = request.SystemPrompt + "\n\n" + CodeWorktree.PromptRules(repo, checkout.Sha, ClaudeCodeAccess.DefaultMaxTurns),
