@@ -30,18 +30,22 @@ sealed class CodeCheckout : IDisposable
     public string Sha { get; }
 
     /// <summary>True when a local clone of the repository is where the settings say clones are, so the deeper analysis can be offered.</summary>
-    public static bool Available(ErrorsSettings errors, string? repo) => FindClone(errors, repo) is not null;
+    public static bool Available(string clonesFolder, string? repo) => FindClone(clonesFolder, repo) is not null;
 
-    private static string? FindClone(ErrorsSettings errors, string? repo) =>
-        CodeWorktree.FindClone(errors.RepoRoot, repo, folder => Directory.Exists(Path.Combine(folder, ".git")) || File.Exists(Path.Combine(folder, ".git")));
+    private static string? FindClone(string clonesFolder, string? repo) =>
+        CodeWorktree.FindClone(clonesFolder, repo, folder => Directory.Exists(Path.Combine(folder, ".git")) || File.Exists(Path.Combine(folder, ".git")));
 
-    /// <summary>Checks the commit out. <paramref name="failure"/> says why when it could not (in words for the panel).</summary>
-    public static async Task<CodeCheckout?> OpenAsync(ErrorsSettings errors, string repo, string? sha, Action<string> setStage, CancellationToken cancellationToken, IProcessRunner? git = null)
+    /// <summary>
+    /// Checks the commit out; a <see cref="CodeCheckoutException"/> says why when it could not (in words for the panel). When the clone does not
+    /// have the commit, it is fetched by id, then through <paramref name="pullRef"/> (a pull request head, for a pull request from a fork).
+    /// </summary>
+    public static async Task<CodeCheckout> OpenAsync(
+        string clonesFolder, string repo, string? sha, Action<string> setStage, CancellationToken cancellationToken, string? pullRef = null, IProcessRunner? git = null)
     {
         git ??= new ProcessRunner();
-        if (!CodeWorktree.IsCommit(sha)) throw new CodeCheckoutException("The deployed commit is not known, so its code cannot be checked out.");
-        var clone = FindClone(errors, repo)
-            ?? throw new CodeCheckoutException("No local clone of " + repo + " was found under " + (string.IsNullOrWhiteSpace(errors.RepoRoot) ? "(no folder set)" : errors.RepoRoot) + ".");
+        if (!CodeWorktree.IsCommit(sha)) throw new CodeCheckoutException("The commit is not known, so its code cannot be checked out.");
+        var clone = FindClone(clonesFolder, repo)
+            ?? throw new CodeCheckoutException("No local clone of " + repo + " was found under " + (string.IsNullOrWhiteSpace(clonesFolder) ? "(no folder set; see Settings, Data)" : clonesFolder) + ".");
 
         var folder = CodeWorktree.CheckoutFolder(Path.GetTempPath(), repo, sha!, Guid.NewGuid());
         Directory.CreateDirectory(Path.GetDirectoryName(folder)!);
@@ -53,6 +57,8 @@ sealed class CodeCheckout : IDisposable
             // The clone may not have that commit yet (deployed from a branch it has not fetched): fetch just that commit and try once more.
             setStage("Fetching " + sha[..Math.Min(7, sha.Length)] + " into the clone…");
             var fetched = await RunGitAsync(git, CodeWorktree.FetchArgs(clone, sha), cancellationToken).ConfigureAwait(false);
+            if (fetched.ExitCode != 0 && pullRef is not null)
+                fetched = await RunGitAsync(git, CodeWorktree.FetchRefArgs(clone, pullRef), cancellationToken).ConfigureAwait(false);
             if (fetched.ExitCode != 0) throw new CodeCheckoutException("git could not get the commit: " + FirstLine(fetched.StdErr));
             added = await RunGitAsync(git, CodeWorktree.AddArgs(clone, folder, sha), cancellationToken).ConfigureAwait(false);
             if (added.ExitCode != 0) throw new CodeCheckoutException("git could not check the commit out: " + FirstLine(added.StdErr));

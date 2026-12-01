@@ -14,6 +14,9 @@ sealed record FindingsState
 {
     public bool Running { get; init; }
 
+    /// <summary>The running review reads the code of the pull request, not only the diff.</summary>
+    public bool WithCode { get; init; }
+
     public bool Hidden { get; init; }
 
     public FindingsResult? Result { get; init; }
