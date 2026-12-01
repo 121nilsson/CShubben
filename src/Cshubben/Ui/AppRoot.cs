@@ -189,6 +189,7 @@ sealed class AppRoot : Component
         NotificationsHub.OpenErrors = app => { Pages.ErrorsFocus.Request(app); setPage(Page.Errors); };
         Favorites.Update(settings.FavoritePeople, people => SaveSettings(settings with { FavoritePeople = people }));
         PipelineServices.Merged = _ => Refresh();
+        PipelineServices.Reviewed = Refresh;
 
         void OpenSettings()
         {

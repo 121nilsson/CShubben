@@ -54,4 +54,7 @@ public static class PipelineServices
 
     /// <summary>Called after a pull request was really merged (not in a dry run). The shell can assign a refresh here.</summary>
     public static Action<PullRequest> Merged { get; set; } = _ => { };
+
+    /// <summary>Called after a review (approve / request changes) was really submitted. The shell assigns a refresh here so the lists update.</summary>
+    public static Action Reviewed { get; set; } = () => { };
 }
