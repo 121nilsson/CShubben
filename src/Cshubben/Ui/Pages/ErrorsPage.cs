@@ -521,7 +521,8 @@ sealed class ErrorsPage : Component<PageContext>
         var status = GroupStatuses.Of(group, window, now, complete);
         var firstSeenAfter = DeployCorrelation.FirstSeenLink(deploys, group, window, complete);
         var warning = group.Kind == ErrorKind.MissingBackendRole;
-        var tone = warning ? Tone.Warning : Tone.Danger;
+        var expected = group.Kind == ErrorKind.Expected;
+        var tone = expected ? Tone.Neutral : warning ? Tone.Warning : Tone.Danger;
         var repo = RepoBindings.RepoForNamespace(errors, group.Method);
         var mono = "Cascadia Mono, Consolas";
 
@@ -540,7 +541,7 @@ sealed class ErrorsPage : Component<PageContext>
                 location is null
                     ? null
                     : TextBlock(location).FontFamily(mono).FontSize(12).Foreground(Theme.SecondaryText)).Grid(column: 0),
-            HStack(12, Badges(status, group.Count, issue)).VAlign(VerticalAlignment.Top).Margin(12, 0, 0, 0).Grid(column: 1));
+            HStack(12, Badges(status, group.Count, issue, expected)).VAlign(VerticalAlignment.Top).Margin(12, 0, 0, 0).Grid(column: 1));
 
         // The chart zooms in on when this error happened, so a short burst is not one bar among 72.
         var zoom = ErrorZoom.Around(group.Counts, window, group.FirstSeen, group.LastSeen);
@@ -568,7 +569,7 @@ sealed class ErrorsPage : Component<PageContext>
             group.Hint is null
                 ? null
                 : Border(TextBlock(group.Hint).FontSize(12).TextWrapping())
-                    .Background(Kit.Bg(Tone.Warning)).CornerRadius(6).Padding(10, 6),
+                    .Background(expected ? Theme.SubtleFill : Kit.Bg(Tone.Warning)).CornerRadius(6).Padding(10, 6),
             chart,
             firstSeenAfter is null ? null : Kit.Muted(ErrorsText.DeployLine("First seen", firstSeenAfter)).TextWrapping(),
             meta,
@@ -579,7 +580,7 @@ sealed class ErrorsPage : Component<PageContext>
     }
 
     /// <summary>The pills at the top right of an error: "New", "Back" or "Rising" when that is so (quiet otherwise), and how many errors.</summary>
-    private static Element[] Badges(GroupStatus status, int count, KnownIssue? issue)
+    private static Element[] Badges(GroupStatus status, int count, KnownIssue? issue, bool expected = false)
     {
         // Plain text, not pills: only "Rising" and "New" carry a color, and the count is muted.
         var badges = new List<Element>();
@@ -592,7 +593,8 @@ sealed class ErrorsPage : Component<PageContext>
                 .AutomationName("Linear issue " + issue.Identifier + ", " + issue.State + (issue.Done ? ", closed while the error goes on" : "")));
         }
 
-        if (status is GroupStatus.New or GroupStatus.Returned) badges.Add(TextBlock(GroupStatuses.Label(status)).FontSize(12).SemiBold().Foreground(Kit.Fg(Tone.Warning)));
+        if (expected) badges.Add(Kit.Muted("Expected").ToolTip("A business rule, validation or missing item refused a request: not a crash."));
+        else if (status is GroupStatus.New or GroupStatus.Returned) badges.Add(TextBlock(GroupStatuses.Label(status)).FontSize(12).SemiBold().Foreground(Kit.Fg(Tone.Warning)));
         else if (status == GroupStatus.Rising) badges.Add(TextBlock("Rising").FontSize(12).SemiBold().Foreground(Kit.Fg(Tone.Danger)));
         badges.Add(Kit.Muted(count + (count == 1 ? " error" : " errors")));
         return badges.ToArray();

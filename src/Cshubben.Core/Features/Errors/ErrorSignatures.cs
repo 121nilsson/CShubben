@@ -65,7 +65,7 @@ public static class SignatureGrouping
 
     /// <summary>
     /// The new signatures of all applications, merged per application and fingerprint, newest first. Empty when the logs do not reach
-    /// back two days: with less, an error that comes once a day would look new every day.
+    /// back two days: with less, an error that comes once a day would look new every day. Expected rejections are left out: no toast for them.
     /// </summary>
     public static IReadOnlyList<NewSignature> New(IReadOnlyList<SignatureRow> rows, int lookbackDays)
     {
@@ -74,6 +74,7 @@ public static class SignatureGrouping
 
         return rows
             .Select(r => (Row: r, Fingerprint: ErrorFingerprints.Of(r.Sample.Message)))
+            .Where(x => x.Fingerprint.Kind != ErrorKind.Expected)
             .GroupBy(x => (App: x.Row.App.ToLowerInvariant(), x.Fingerprint.Key))
             .Select(g =>
             {

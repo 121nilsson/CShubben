@@ -40,6 +40,7 @@ public static class ErrorIssue
     /// <summary>New or rising errors with many occurrences are high, other live errors medium, fading or stopped ones low.</summary>
     public static int PriorityOf(ErrorGroup group, GroupStatus status) => status switch
     {
+        _ when group.Kind == ErrorKind.Expected => 4,
         GroupStatus.Fading or GroupStatus.Stopped => 4,
         GroupStatus.New or GroupStatus.Returned or GroupStatus.Rising when group.Count >= HighCount => 2,
         _ => 3,

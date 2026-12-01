@@ -33,6 +33,7 @@ public sealed class DemoErrorSource : IErrorSource
         new("properties-api", "5d9f8c7b44", 3.0, 1.0, 0, new[]
         {
             new Template(Template.SqlTimeout, 1),
+            new Template(Template.DeleteRefused, 1),
         }),
 
         // Quiet, now and then one error.
@@ -342,6 +343,17 @@ public sealed class DemoErrorSource : IErrorSource
                     "   at Acme.Binders.Application.Documents.DocumentListMapper.Map(BinderDocuments documents) in /_/src/Acme.Binders.Application/Documents/DocumentListMapper.cs:line 42",
                     "   at Acme.Binders.Api.Controllers.DocumentsController.List(String binderId) in /_/src/Acme.Binders.Api/Controllers/DocumentsController.cs:line 77");
 
+            case Template.DeleteRefused:
+            {
+                var id = Guid(random);
+                return string.Join("\n",
+                    Header("Acme.Properties.Components.Consumers.DeletePropertyConsumer"),
+                    "Can not delete property with id: [" + id + "], as it is connected to resources",
+                    "Acme.BuildingBlocks.Core.Exceptions.DomainRuleException: Can not delete property with id: [" + id + "], as it is connected to resources",
+                    "   at Acme.Properties.Core.Services.PropertyService.HasBlockingReferences(Guid id) in /_/src/Acme.Properties.Core/Services/PropertyService.cs:line 638",
+                    "   at Acme.Properties.Core.Services.PropertyService.Delete(Guid id) in /_/src/Acme.Properties.Core/Services/PropertyService.cs:line 238");
+            }
+
             case Template.SqlTimeout:
                 return string.Join("\n",
                     Header("Acme.Properties.Api.Services.ImportService"),
@@ -377,6 +389,7 @@ public sealed class DemoErrorSource : IErrorSource
     private sealed record Template(string Kind, int Weight, bool SpikeOnly = false)
     {
         public const string DocumentsEmpty = "documents-empty";
+        public const string DeleteRefused = "delete-refused";
         public const string PermissionsNull = "permissions-null";
         public const string MissingRole = "missing-role";
         public const string EventHandlerNull = "event-handler-null";

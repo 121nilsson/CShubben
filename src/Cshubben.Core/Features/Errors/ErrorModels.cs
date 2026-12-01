@@ -87,6 +87,9 @@ public enum ErrorKind
 
     /// <summary>An error line without an exception.</summary>
     Message,
+
+    /// <summary>An exception that is how the code refuses a request (see <see cref="ExpectedErrors"/>), not a crash.</summary>
+    Expected,
 }
 
 /// <summary>Log lines that are the same problem, counted per bucket.</summary>
