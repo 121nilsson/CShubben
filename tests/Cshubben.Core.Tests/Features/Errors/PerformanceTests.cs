@@ -28,8 +28,7 @@ public class PerformanceTests
         Assert.Contains("percentile(DurationMs, 95)", calls, StringComparison.Ordinal);
         Assert.Contains("replace_regex", calls, StringComparison.Ordinal);
         Assert.Contains("Type = DependencyType", calls, StringComparison.Ordinal);
-        Assert.DoesNotContain("
-", calls, StringComparison.Ordinal);
+        Assert.False(calls.Contains((char)10, StringComparison.Ordinal), "the query must be one line");
         Assert.EndsWith("| top 15 by Total desc", calls, StringComparison.Ordinal);
 
         var requests = AzureKql.SlowRequests(Window, "binders-api", 15);

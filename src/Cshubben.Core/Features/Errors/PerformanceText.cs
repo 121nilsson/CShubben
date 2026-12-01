@@ -88,7 +88,7 @@ public static class PerformanceText
                 {
                     sb.Append("- ").Append(ToolArgs.Cut(r.Request, 120)).Append(" makes ").Append(Kind(r.Type, r.Target)).Append(" about ")
                         .Append(N(Math.Round(r.AvgCalls))).Append(" times per request (worst ").Append(N(r.MaxCalls)).Append("), ")
-                        .Append(Duration(r.AvgMs)).Append(" per request, in ").Append(N(r.Requests)).Append(" requests\n    ")
+                        .Append(Duration(r.AvgMs)).Append(" per request, in ").Append(Count(r.Requests, "request")).Append("\n    ")
                         .Append(Query(r.Text)).Append('\n');
                 }
             }
