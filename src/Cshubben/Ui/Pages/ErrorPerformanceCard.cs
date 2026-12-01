@@ -109,14 +109,21 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
                         setStage("Finding the deployed version of " + repo + "…");
                         var deploys = await ErrorsServices.DeploysAsync(props.Services, errors, props.SourceKey, props.App, props.Demo, CancellationToken.None);
                         var sha = DeployCorrelation.Before(deploys, DateTimeOffset.UtcNow)?.Sha;
+                        var latest = sha is null;
+                        if (latest)
+                        {
+                            setStage("No deployment found: finding the latest commit of " + repo + "…");
+                            sha = await ErrorLoop.LatestCommitAsync(props.Services, repo, null, CancellationToken.None);
+                        }
+
                         checkout = await CodeCheckout.OpenAsync(props.Services.Settings.ClonesFolder, repo, sha, setStage, CancellationToken.None);
                         request = request with
                         {
-                            SystemPrompt = request.SystemPrompt + "\n\n" + CodeWorktree.PromptRules(repo, checkout.Sha, ClaudeCodeAccess.DefaultMaxTurns),
+                            SystemPrompt = request.SystemPrompt + "\n\n" + CodeWorktree.PromptRules(repo, checkout.Sha, ClaudeCodeAccess.DefaultMaxTurns, deployed: !latest),
                             Code = new ClaudeCodeAccess(checkout.Folder),
                             Timeout = ClaudeRequest.ReviewTimeout,
                         };
-                        basis = "The timings, and the code of " + repo + " at the deployed commit " + checkout.Sha[..7] + " (Read, Grep and Glob in a temporary checkout; at most "
+                        basis = "The timings, and the code of " + repo + " at " + (latest ? "the latest commit " : "the deployed commit ") + checkout.Sha[..7] + " (Read, Grep and Glob in a temporary checkout; at most "
                             + ClaudeCodeAccess.DefaultMaxTurns + " steps and $" + ClaudeCodeAccess.DefaultBudgetUsd.ToString("0.00", CultureInfo.InvariantCulture) + ").";
                         setStage("Claude is reading the code and analysing the timings…");
                     }

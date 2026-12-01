@@ -419,3 +419,45 @@ public class CloseTheLoopTests
             Task.FromResult<IReadOnlyList<string>>(Array.Empty<string>());
     }
 }
+
+public class LatestCodeTests
+{
+    [Fact]
+    public void Without_a_deployment_the_history_is_asked_for_each_stack_file_with_and_without_src()
+    {
+        var frames = new[] { new CodeFrame("A.Run", "Proj/A.cs", 3), new CodeFrame("B.Run", "src/Proj/B.cs", 9), new CodeFrame("A.Again", "Proj/A.cs", 7), new CodeFrame("C.Run", "Proj/C.cs", 1), new CodeFrame("D.Run", "Proj/D.cs", 1) };
+        Assert.Equal(new[] { "src/Proj/A.cs", "Proj/A.cs", "src/Proj/B.cs", "src/Proj/C.cs", "Proj/C.cs" }, SuspectCommits.HistoryPaths(frames));
+    }
+
+    [Fact]
+    public void A_commit_list_is_read_and_a_report_without_deployment_says_so()
+    {
+        using var list = System.Text.Json.JsonDocument.Parse("""[{"sha":"abc1234","commit":{"message":"Map empty lists (#88)","author":{"name":"Bo","date":"2026-11-24T08:00:00Z"}}}]""");
+        var commit = Assert.Single(SuspectCommits.ParseCommitList(list.RootElement));
+        Assert.Equal(88, commit.PullRequest);
+
+        var report = new SuspectReport(null, null, Array.Empty<SuspectCommit>(), 4, Array.Empty<CodeFrame>());
+        Assert.Contains("the default branch in the 14 days before the error (no deployment was known)", SuspectCommits.Describe(report), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Milliseconds_from_the_query_win_over_a_time_printed_without_them()
+    {
+        var trace = AzureKql.ParseOperation("""{"results":[{"TimeGenerated":"2026-11-24T11:59:58Z","UnixMs":1764158398250,"Kind":"request","App":"a","Name":"GET /x"},{"TimeGenerated":"2026-11-24T11:59:58Z","UnixMs":1764158398020,"Kind":"dependency","App":"a","Name":"SQL"}]}""", "op");
+        Assert.Equal(new[] { "dependency", "request" }, trace.Steps.Select(s => s.Kind).ToArray());
+        Assert.Equal("+230 ms", OperationText.Offset(trace.Steps[1], trace.Steps[0].At));
+
+        var lines = AzureKql.ParseLines("""{"results":[{"TimeGenerated":"2026-11-24T11:59:58Z","UnixMs":1764158398250,"Pod":"p","Level":"Error","Message":"m"}]}""", "a");
+        Assert.Equal(250, lines[0].At.Millisecond);
+        Assert.Contains("datetime_diff('millisecond'", AzureKql.Operation("4bf92f3577b34da6a3ce929d0e0e4736", DateTimeOffset.UnixEpoch.AddYears(56)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Claude_is_told_when_the_code_is_the_latest_and_to_read_what_its_answer_depends_on()
+    {
+        Assert.Contains("the latest commit on the default branch. No deployment was found", CodeWorktree.PromptRules("acme/api", new string('a', 40), 25, deployed: false), StringComparison.Ordinal);
+        Assert.Contains("the commit that was deployed", CodeWorktree.PromptRules("acme/api", new string('a', 40), 25), StringComparison.Ordinal);
+        var prompt = ErrorPrompts.WithTools(new ErrorPrompt("s", "u", 0));
+        Assert.Contains("read it with get_file or find it with search_code before you conclude", prompt.SystemPrompt, StringComparison.Ordinal);
+    }
+}

@@ -65,6 +65,7 @@ public static partial class AzureKql
         + " (AppTraces | where AppRoleName == " + Quote(app) + " and SeverityLevel >= " + MinSeverity(includeWarnings).ToString(CultureInfo.InvariantCulture)
         + " | project TimeGenerated, Pod = AppRoleInstance, Level = iff(SeverityLevel >= 3, \"Error\", \"Warning\"), ExceptionType = \"\", Message, Stack = \"\", OperationId)"
         + " | where TimeGenerated >= " + Time(window.Start) + " and TimeGenerated < " + Time(window.End)
+        + " | extend UnixMs = datetime_diff('millisecond', TimeGenerated, datetime(1970-01-01))"
         + " | top " + Math.Clamp(limit, 1, 1000).ToString(CultureInfo.InvariantCulture) + " by TimeGenerated desc";
 
     /// <summary>
@@ -82,6 +83,7 @@ public static partial class AzureKql
             + " Level = case(SeverityLevel >= 4, \"Critical\", SeverityLevel == 3, \"Error\", SeverityLevel == 2, \"Warning\", SeverityLevel == 1, \"Information\", \"Verbose\"),"
             + " ExceptionType = \"\", Message, Stack = \"\", OperationId)"
             + " | where TimeGenerated >= " + Time(from) + " and TimeGenerated < " + Time(to)
+            + " | extend UnixMs = datetime_diff('millisecond', TimeGenerated, datetime(1970-01-01))"
             + " | top " + Math.Clamp(limit, 1, 1000).ToString(CultureInfo.InvariantCulture) + " by TimeGenerated asc";
     }
 
@@ -150,7 +152,7 @@ public static partial class AzureKql
         var entries = new List<LogEntry>();
         foreach (var row in Rows(text))
         {
-            if (!TryTime(Str(row, "TimeGenerated"), out var at)) continue;
+            if (!TryRowTime(row, out var at)) continue;
             var message = Compose(Str(row, "ExceptionType"), Str(row, "Message"), Str(row, "Stack"));
             entries.Add(new LogEntry(at, app, Str(row, "Pod") ?? "", Str(row, "Level") ?? "Error", message, OperationOf(row)));
         }
@@ -200,6 +202,21 @@ public static partial class AzureKql
         }
 
         return text.ToString();
+    }
+
+    /// <summary>
+    /// The time of a row: <c>UnixMs</c> when the query added it (the tool may print <c>TimeGenerated</c> without the milliseconds,
+    /// which puts every step of a request at the same second), else <c>TimeGenerated</c>.
+    /// </summary>
+    private static bool TryRowTime(JsonElement row, out DateTimeOffset at)
+    {
+        if (TryNumber(row, "UnixMs", out var unixMs) && unixMs > 0 && unixMs < 253_402_300_000_000)
+        {
+            at = DateTimeOffset.FromUnixTimeMilliseconds((long)unixMs);
+            return true;
+        }
+
+        return TryTime(Str(row, "TimeGenerated"), out at);
     }
 
     /// <summary>The operation id of a row, when it has a usable one.</summary>

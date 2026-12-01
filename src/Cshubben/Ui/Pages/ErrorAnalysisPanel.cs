@@ -155,10 +155,22 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                     try
                     {
                         if (repo is null) throw new CodeCheckoutException("No repository is bound to this application, so there is no code to check out.");
-                        checkout = await CodeCheckout.OpenAsync(services.Settings.ClonesFolder, repo, context?.Deployed?.Sha, setStage, CancellationToken.None);
+
+                        // Without a known deployment, the latest commit of the default branch: closer to the truth than no code at all.
+                        var sha = context?.Deployed?.Sha;
+                        var latest = false;
+                        if (sha is null)
+                        {
+                            setStage("No deployment found: finding the latest commit of " + repo + "…");
+                            sha = await ErrorLoop.LatestCommitAsync(services, repo, context?.DefaultBranch, CancellationToken.None);
+                            latest = sha is not null;
+                        }
+
+                        checkout = await CodeCheckout.OpenAsync(services.Settings.ClonesFolder, repo, sha, setStage, CancellationToken.None);
+                        if (latest) basis += " No deployment was found, so Claude read the latest commit of the default branch, which may differ from what ran.";
                         request = request with
                         {
-                            SystemPrompt = request.SystemPrompt + "\n\n" + CodeWorktree.PromptRules(repo, checkout.Sha, ClaudeCodeAccess.DefaultMaxTurns),
+                            SystemPrompt = request.SystemPrompt + "\n\n" + CodeWorktree.PromptRules(repo, checkout.Sha, ClaudeCodeAccess.DefaultMaxTurns, deployed: !latest),
                             Code = new ClaudeCodeAccess(checkout.Folder),
                             Timeout = ClaudeRequest.ReviewTimeout,
                         };
@@ -213,7 +225,7 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
                 .AccentButton().IsEnabled(!running).AutomationName("Ask Claude to analyse this error"),
             deepAvailable
                 ? Button("Analyse with code", () => _ = Run(true)).SubtleButton().IsEnabled(!running)
-                    .ToolTip("Checks the deployed commit out in a temporary folder and lets Claude read it (read only). Slower and costs more.")
+                    .ToolTip("Checks the deployed commit (or, when no deployment is known, the latest commit of the default branch) out in a temporary folder and lets Claude read it (read only). Slower and costs more.")
                     .AutomationName("Analyse this error with Claude reading the deployed code")
                 : null) with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 4 };
 
