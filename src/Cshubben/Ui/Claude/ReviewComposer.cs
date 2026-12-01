@@ -35,7 +35,9 @@ sealed class ReviewComposer : Component<ReviewComposerProps>
             setSending(true);
             try
             {
-                setOutcome(await actions.SubmitReviewAsync(pr, verdict, comment, CancellationToken.None));
+                var result = await actions.SubmitReviewAsync(pr, verdict, comment, CancellationToken.None);
+                setOutcome(result);
+                if (result is { Ok: true, DryRun: false }) PipelineServices.Reviewed();
             }
             catch (Exception ex)
             {

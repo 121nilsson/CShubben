@@ -1,5 +1,6 @@
 using Cshubben.Core.Features.Review;
 using Cshubben.Core.Logic;
+using Cshubben.Services;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Layout;
@@ -501,6 +502,7 @@ sealed partial class ReviewWorkspace : Component<ReviewBundle>
         Run(async () =>
         {
             await Data.SubmitReviewAsync(Target, verdict, body, pending);
+            PipelineServices.Reviewed();
             IReadOnlyList<ReviewThread>? fresh = null;
             try
             {
