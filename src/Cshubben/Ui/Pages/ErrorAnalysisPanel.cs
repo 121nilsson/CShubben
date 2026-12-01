@@ -201,7 +201,7 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
         }
 
         var button = FlexRow(
-            Button(running ? "Working…" : cached is null ? "Ask Claude to analyse" : "Analyse again", () => _ = Run(false))
+            Button(running ? "Working…" : cached is null ? "✦ Ask Claude to analyse" : "Analyse again", () => _ = Run(false))
                 .AccentButton().IsEnabled(!running).AutomationName("Ask Claude to analyse this error"),
             deepAvailable
                 ? Button("Analyse with code", () => _ = Run(true)).SubtleButton().IsEnabled(!running)
