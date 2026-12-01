@@ -212,11 +212,17 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
         TextBlock(PerformanceText.Query(text)).FontFamily(Mono).FontSize(12).TextWrapping().MaxLines(3)
             .TextTrimming(TextTrimming.CharacterEllipsis).IsTextSelectionEnabled();
 
-    private static Element Call(SlowCall c) =>
-        VStack(2,
+    private static Element Call(SlowCall c)
+    {
+        var hint = PerformanceText.PerRequestHint(c);
+        return VStack(2,
             TextBlock(PerformanceText.Duration(c.TotalMs) + " in total · p95 " + PerformanceText.Duration(c.P95Ms) + " · "
-                + c.Count.ToString("N0") + " calls").FontSize(13).SemiBold(),
-            Kit.Muted(PerformanceText.Kind(c.Type, c.Target) + " · p50 " + PerformanceText.Duration(c.P50Ms) + " · in " + c.Requests.ToString("N0") + " requests"),
+                + PerformanceText.Count(c.Count, "call")).FontSize(13).SemiBold(),
+            Kit.Muted(PerformanceText.Kind(c.Type, c.Target) + " · p50 " + PerformanceText.Duration(c.P50Ms) + " · in " + PerformanceText.Count(c.Requests, "request")),
+            Kit.Muted("Listed because: " + PerformanceText.Reason(c)).TextWrapping(),
+            hint is null ? null : TextBlock(hint).FontSize(12).Foreground(Kit.Fg(Tone.Warning)).TextWrapping(),
+            Code(c.Text)).WithKey("call|" + c.Type + "|" + c.Target + "|" + c.Text);
+    }
             Code(c.Text)).WithKey("call|" + c.Type + "|" + c.Target + "|" + c.Text);
 
     private static Element Request(SlowRequest r) =>

@@ -203,3 +203,44 @@ public class PerformanceTextTests
     [InlineData(1152, "call", "1,152 calls")]
     public void Counts_use_the_singular_for_one(double n, string noun, string expected) => Assert.Equal(expected, PerformanceText.Count(n, noun));
 }
+
+public class PerformanceReasonTests
+{
+    private static SlowCall Call(int count, double p95, double totalMs, int requests) => new("HTTP", "policy", "GET /x", count, 17, p95, totalMs, requests);
+
+    [Fact]
+    public void A_quick_call_that_is_made_very_often_is_heavy_not_slow()
+    {
+        var c = Call(31_628, 28, 612_000, 8_402);
+        Assert.StartsWith("heavy, not slow", PerformanceText.Reason(c), StringComparison.Ordinal);
+        Assert.Contains("31,628", PerformanceText.Reason(c), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Slow_and_both_are_told_apart()
+    {
+        Assert.StartsWith("slow:", PerformanceText.Reason(Call(10, 900, 5_000, 10)), StringComparison.Ordinal);
+        Assert.StartsWith("slow (p95", PerformanceText.Reason(Call(10_000, 900, 90_000, 5_000)), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Several_calls_per_request_get_a_hint_and_about_one_does_not()
+    {
+        var hint = PerformanceText.PerRequestHint(Call(31_628, 28, 612_000, 8_402));
+        Assert.NotNull(hint);
+        Assert.Contains("About 4 calls per request", hint, StringComparison.Ordinal);
+        Assert.Contains("about 3 of them", hint, StringComparison.Ordinal);
+
+        Assert.Null(PerformanceText.PerRequestHint(Call(1_100, 300, 330_000, 1_000)));
+        Assert.Null(PerformanceText.PerRequestHint(Call(5, 300, 1_000, 0)));
+    }
+
+    [Fact]
+    public void The_report_carries_the_reason_and_the_hint()
+    {
+        var report = new PerformanceReport(true, new[] { Call(31_628, 28, 612_000, 8_402) }, Array.Empty<SlowRequest>(), Array.Empty<RepeatedCall>(), Array.Empty<string>());
+        var text = PerformanceText.Report(report, "properties-api");
+        Assert.Contains("Listed because: heavy, not slow", text, StringComparison.Ordinal);
+        Assert.Contains("About 4 calls per request", text, StringComparison.Ordinal);
+    }
+}

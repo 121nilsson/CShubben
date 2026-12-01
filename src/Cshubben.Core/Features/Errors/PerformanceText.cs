@@ -31,6 +31,30 @@ public static class PerformanceText
     /// <summary>"1 call", "12 calls".</summary>
     public static string Count(double n, string noun) => N(n) + " " + noun + (Math.Round(n) == 1 ? "" : "s");
 
+    /// <summary>Why a call is on the list: slow (p95), heavy (much total time from many calls), or both.</summary>
+    public static string Reason(SlowCall c)
+    {
+        var slow = c.P95Ms >= AzureKql.SlowCallMs;
+        var heavy = c.TotalMs >= AzureKql.HeavyTotalMs;
+        return slow && heavy ? "slow (p95 " + Duration(c.P95Ms) + ") and heavy (" + Duration(c.TotalMs) + " in total)"
+            : slow ? "slow: the slowest 5 % take " + Duration(c.P95Ms) + " or more"
+            : "heavy, not slow: each call is quick (p95 " + Duration(c.P95Ms) + ") but there are " + N(c.Count) + " of them, " + Duration(c.TotalMs) + " in total";
+    }
+
+    /// <summary>
+    /// "About 4 calls per request for the same thing": the same call made again and again in one request is often one call too many.
+    /// Null when it is about once per request.
+    /// </summary>
+    public static string? PerRequestHint(SlowCall c)
+    {
+        if (c.Requests <= 0) return null;
+        var ratio = (double)c.Count / c.Requests;
+        if (ratio < 1.5) return null;
+        var n = Math.Round(ratio);
+        return "About " + N(n) + " calls per request for the same thing. If the answer is the same each time, once per request (or a cache) would save about "
+            + N(n - 1) + " of them.";
+    }
+
     /// <summary>One line that says what a call is: "SQL · server/db".</summary>
     public static string Kind(string type, string target) =>
         string.IsNullOrWhiteSpace(target) ? (type.Length == 0 ? "call" : type) : (type.Length == 0 ? target : type + " · " + target);
@@ -59,7 +83,9 @@ public static class PerformanceText
                 {
                     sb.Append("- ").Append(Kind(c.Type, c.Target)).Append(": ").Append(Count(c.Count, "call")).Append(" in ").Append(Count(c.Requests, "request"))
                         .Append(", p50 ").Append(Duration(c.P50Ms)).Append(", p95 ").Append(Duration(c.P95Ms))
-                        .Append(", ").Append(Duration(c.TotalMs)).Append(" in total\n    ").Append(Query(c.Text)).Append('\n');
+                        .Append(", ").Append(Duration(c.TotalMs)).Append(" in total\n    Listed because: ").Append(Reason(c)).Append('.');
+                    if (PerRequestHint(c) is { } hint) sb.Append(' ').Append(hint);
+                    sb.Append("\n    ").Append(Query(c.Text)).Append('\n');
                 }
             }
         }
