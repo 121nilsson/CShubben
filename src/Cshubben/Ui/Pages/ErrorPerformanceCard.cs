@@ -223,7 +223,6 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
             hint is null ? null : TextBlock(hint).FontSize(12).Foreground(Kit.Fg(Tone.Warning)).TextWrapping(),
             Code(c.Text)).WithKey("call|" + c.Type + "|" + c.Target + "|" + c.Text);
     }
-            Code(c.Text)).WithKey("call|" + c.Type + "|" + c.Target + "|" + c.Text);
 
     private static Element Request(SlowRequest r) =>
         VStack(2,
