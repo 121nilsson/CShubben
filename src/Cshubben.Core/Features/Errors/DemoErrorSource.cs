@@ -20,6 +20,7 @@ public sealed class DemoErrorSource : IErrorSource
         {
             new Template(Template.PermissionsNull, 10),
             new Template(Template.MissingRole, 2),
+            new Template(Template.DocumentsEmpty, 3, SpikeOnly: true),
         }),
 
         // Rising, but still inside what is normal for it: shows the arrow without the spike label.
@@ -182,8 +183,19 @@ public sealed class DemoErrorSource : IErrorSource
         var profile = Profiles.FirstOrDefault(p => string.Equals(p.App, app, StringComparison.OrdinalIgnoreCase));
         IReadOnlyList<ErrorGroup> groups = profile is null
             ? Array.Empty<ErrorGroup>()
-            : ErrorGrouping.Group(Generate(profile, window), window);
+            : ErrorGrouping.Group(Generate(profile, window), window).Select(g => g with { History = HistoryOf(profile, g, window) }).ToList();
         return Task.FromResult(groups);
+    }
+
+    /// <summary>
+    /// A made-up 14 day history: the error that arrived with the spike's deployment is new, the riser's error is back after a quiet week,
+    /// the rest have been there for days.
+    /// </summary>
+    private static GroupHistory HistoryOf(Profile profile, ErrorGroup group, ErrorWindow window)
+    {
+        if ((group.Method ?? "").Contains("DocumentListMapper", StringComparison.Ordinal)) return new GroupHistory(14, null, null);
+        if (profile.App == "notifications-messagefactory") return new GroupHistory(14, window.Start.AddDays(-12), window.Start.AddDays(-6));
+        return new GroupHistory(14, window.Start.AddDays(-13), window.Start.AddMinutes(-7));
     }
 
     private static List<LogEntry> Generate(Profile profile, ErrorWindow window, bool spike = true)
@@ -193,6 +205,8 @@ public sealed class DemoErrorSource : IErrorSource
 
         var random = new Random(profile.App.Aggregate(17, (h, c) => unchecked(h * 31 + c)));
         var totalWeight = profile.Templates.Sum(t => t.Weight);
+        var steady = profile.Templates.Where(t => !t.SpikeOnly).ToArray();
+        var steadyWeight = steady.Sum(t => t.Weight);
         var stepSeconds = (int)window.Step.TotalSeconds;
 
         for (var bucket = 0; bucket < window.Buckets; bucket++)
@@ -200,10 +214,12 @@ public sealed class DemoErrorSource : IErrorSource
             var inSpike = spike && bucket >= window.Buckets - profile.SpikeBuckets;
             var rate = profile.Baseline * (inSpike ? profile.SpikeFactor : 1.0);
             var count = Math.Max(0, (int)Math.Round(rate + (random.NextDouble() - 0.5) * 2 * Math.Sqrt(Math.Max(rate, 0.25))));
+            var templates = inSpike ? profile.Templates : steady;
+            var weight = inSpike ? totalWeight : steadyWeight;
             for (var i = 0; i < count; i++)
             {
                 var at = window.Start + TimeSpan.FromTicks(window.Step.Ticks * bucket) + TimeSpan.FromSeconds(random.Next(0, stepSeconds));
-                var template = Pick(profile.Templates, totalWeight, random);
+                var template = Pick(templates, weight, random);
                 var pod = profile.App + "-" + profile.PodHash + "-" + PodSuffixes[random.Next(PodSuffixes.Length)];
                 var level = template.Kind == Template.MissingRole ? "Warning" : "Error";
                 entries.Add(new LogEntry(at, profile.App, pod, level, Render(template.Kind, level, at, pod, random)));
@@ -264,6 +280,16 @@ public sealed class DemoErrorSource : IErrorSource
                     "   at Acme.Notifications.MessageFactory.Services.Handlers.Inspections.InspectorChangedEventHandler.ExtractNotificationDataFromEvent(InspectorChangedEvent ev) in /src/Notifications.MessageFactory/Services/Handlers/Inspections/InspectorChangedEventHandler.cs:line 107",
                     "   at Acme.Notifications.MessageFactory.Services.Handlers.Inspections.InspectorChangedEventHandler.Process(EventEnvelope eventEnvelope, String handledEvent) in /src/Notifications.MessageFactory/Services/Handlers/Inspections/InspectorChangedEventHandler.cs:line 58");
 
+            case Template.DocumentsEmpty:
+                return string.Join("\n",
+                    Header("Acme.Binders.Api.Controllers.DocumentsController"),
+                    "Listing the documents of binder " + Code(random) + " failed.",
+                    "System.InvalidOperationException: Sequence contains no elements",
+                    "   at System.Linq.ThrowHelper.ThrowNoElementsException()",
+                    "   at System.Linq.Enumerable.First[TSource](IEnumerable`1 source)",
+                    "   at Acme.Binders.Application.Documents.DocumentListMapper.Map(BinderDocuments documents) in /_/src/Acme.Binders.Application/Documents/DocumentListMapper.cs:line 42",
+                    "   at Acme.Binders.Api.Controllers.DocumentsController.List(String binderId) in /_/src/Acme.Binders.Api/Controllers/DocumentsController.cs:line 77");
+
             case Template.SqlTimeout:
                 return string.Join("\n",
                     Header("Acme.Properties.Api.Services.ImportService"),
@@ -296,8 +322,9 @@ public sealed class DemoErrorSource : IErrorSource
 
     private sealed record Profile(string App, string PodHash, double Baseline, double SpikeFactor, int SpikeBuckets, Template[] Templates);
 
-    private sealed record Template(string Kind, int Weight)
+    private sealed record Template(string Kind, int Weight, bool SpikeOnly = false)
     {
+        public const string DocumentsEmpty = "documents-empty";
         public const string PermissionsNull = "permissions-null";
         public const string MissingRole = "missing-role";
         public const string EventHandlerNull = "event-handler-null";

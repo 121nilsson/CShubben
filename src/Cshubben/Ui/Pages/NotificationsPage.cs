@@ -103,6 +103,7 @@ sealed class NotificationsPage : Component<PageContext>
         NotificationKind.MainRed => ("Main red", Tone.Danger),
         NotificationKind.DeployFailed => ("Deploy", Tone.Danger),
         NotificationKind.ErrorSpike => ("Errors", Tone.Danger),
+        NotificationKind.NewError => ("Errors", Tone.Warning),
         NotificationKind.CiFailed => ("CI", Tone.Danger),
         NotificationKind.ChangesRequested => ("Changes", Tone.Warning),
         NotificationKind.ReviewRequested or NotificationKind.ReReviewRequested => ("Review", Tone.Accent),

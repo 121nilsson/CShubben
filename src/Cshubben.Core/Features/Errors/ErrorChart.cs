@@ -195,6 +195,43 @@ public static class ErrorsText
             + " in total, peak " + peak.ToString(CultureInfo.InvariantCulture) + " at " + local.ToString("HH:mm", CultureInfo.InvariantCulture) + ".";
     }
 
+    /// <summary>
+    /// When the error was first seen at all: in the days before the window when it was seen there, else its first line in the window.
+    /// </summary>
+    public static DateTimeOffset FirstSighting(ErrorGroup group) =>
+        group.History is { Known: true, FirstBefore: { } before } && before < group.FirstSeen ? before : group.FirstSeen;
+
+    /// <summary>
+    /// "first time in 14 days" or "back after 9 quiet days" for a group that is new or back by its history, else null
+    /// (also when the source has no history).
+    /// </summary>
+    public static string? HistoryLine(ErrorGroup group)
+    {
+        if (group.History is not { Known: true } h) return null;
+        if (h.LastBefore is not { } last) return "first time in " + Days(h.LookbackDays);
+        var away = group.FirstSeen - last;
+        return away >= GroupStatuses.QuietBeforeReturn ? "back after " + ((int)away.TotalDays).ToString(CultureInfo.InvariantCulture) + " quiet days" : null;
+    }
+
+    /// <summary>
+    /// The history of a group as one sentence for Claude, with UTC times: not seen before, back after a pause, or seen since when.
+    /// Null without a known history.
+    /// </summary>
+    public static string? HistorySentence(ErrorGroup group, ErrorWindow window)
+    {
+        if (group.History is not { Known: true } h) return null;
+        static string Utc(DateTimeOffset at) => at.UtcDateTime.ToString("yyyy-MM-dd HH:mm", CultureInfo.InvariantCulture) + " UTC";
+        if (h.LastBefore is not { } last)
+            return "It was not seen in the " + Days(h.LookbackDays) + " before " + Utc(window.Start) + ": this is a new kind of error.";
+        var away = group.FirstSeen - last;
+        if (away >= GroupStatuses.QuietBeforeReturn)
+            return "It was last seen " + Utc(last) + ", then not for " + ((int)away.TotalDays).ToString(CultureInfo.InvariantCulture)
+                + " days, and came back " + Utc(group.FirstSeen) + ".";
+        return "It is not new: the logs show it since " + Utc(h.FirstBefore ?? last) + " (they reach back " + Days(h.LookbackDays) + ").";
+    }
+
+    private static string Days(int days) => days.ToString(CultureInfo.InvariantCulture) + (days == 1 ? " day" : " days");
+
     /// <summary>"4.2×" below ten, "12×" from ten.</summary>
     public static string Factor(double factor) =>
         factor >= 10

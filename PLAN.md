@@ -98,6 +98,15 @@ Built:
 - **Groups**: fingerprint = exception type + logger + top app frame, never the message (`ErrorFingerprints`, `ErrorGrouping`); status new / rising / fading /
   stopped / ongoing (`GroupStatuses`); four sort orders. Groups come from the newest lines only (Loki 1000, Azure 400, `IErrorSource.LineLimit`); when that cut
   off older ones, "new" and "first seen after deploy" are hidden and the page says so.
+- **Signatures counted by the service** (Azure Monitor only; `AzureKql.Signatures.cs`, `ErrorSignatures.cs`): the groups are counted in KQL over the whole
+  window instead of from the newest 400 lines, so a rare error is never pushed out by a noisy one. Key: `ProblemId` for exceptions, the message template
+  (`OriginalFormat`) for traces, else the text with numbers and ids replaced; the app merges keys with the same fingerprint (`SignatureGrouping`), and the
+  newest lines still give the samples. The same query looks 14 days back (`GroupHistory`, how far the logs really reach is read from the oldest error):
+  **New** = not seen in those days (stays new all day, also after it stopped), **Back** (`GroupStatus.Returned`) = away 3 days or more; "first seen after
+  deploy" is dropped for an error that was there before. Claude's analysis and first look get the history as a sentence. When the counting query fails the
+  groups come from the lines as before. **New-error toast** (`NotificationKind.NewError`, on by default): every errors check asks for signatures of any
+  application first seen in the latest hour and not in the 14 days before (exceptions and templated traces only, not text keys; needs 2 days of logs),
+  merged per application and fingerprint; first check is a baseline. Demo: binders-api has a new error since its deploy, the riser's error is back.
 - **Mappings** (`RepoBindings`): `appname → owner/repo` and namespace prefix → repo, shareable as one line of JSON (no address, token or local folder in it).
 - **Deployments** of the bound repo are marked on the charts; "Open as deployed" links the file at the deployed commit (assumes a leading `src/` was lost
   from the log path, which is wrong for repos without `src`).
@@ -157,6 +166,8 @@ No real token existed in the sandbox, so none of these have been seen working:
 - `Cshubben.exe --smoke`, or the manual `live-smoke` workflow (environment `live-smoke`, secrets `SMOKE_GITHUB_TOKEN`, `SMOKE_LINEAR_KEY`), for live GitHub,
   Linear and Claude CLI discovery.
 - Writes to GitHub (merge, review submit, suggestions), tray, toasts, autostart, the Velopack release and update flow.
+- Errors signatures: whether the MCP tool accepts `let`, `materialize`, `make-series`, `arg_max` next to other aggregates and 14 days of `hours`; whether
+  dynamic columns come back as arrays or strings (both are read); whether the apps send `OriginalFormat`; what the 14 day query costs every 5 minutes.
 - Errors: the Loki and KQL queries for lines around an error, Azure's 170 h lookback and the retention probe, deployments that went `inactive`, the spike toast.
 - Errors lookup tools: does the installed Claude Code accept `--mcp-config` as inline JSON with `type: http` and a header, do `--allowedTools` and `--max-turns`
   behave as assumed in `-p` mode, does `HttpListener` on 127.0.0.1 start without admin rights (if not, the analysis silently runs without tools), what an

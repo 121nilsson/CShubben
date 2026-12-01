@@ -41,7 +41,7 @@ public static class ErrorIssue
     public static int PriorityOf(ErrorGroup group, GroupStatus status) => status switch
     {
         GroupStatus.Fading or GroupStatus.Stopped => 4,
-        GroupStatus.New or GroupStatus.Rising when group.Count >= HighCount => 2,
+        GroupStatus.New or GroupStatus.Returned or GroupStatus.Rising when group.Count >= HighCount => 2,
         _ => 3,
     };
 }

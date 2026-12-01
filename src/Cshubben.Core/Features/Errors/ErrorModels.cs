@@ -96,6 +96,7 @@ public enum ErrorKind
 /// <param name="File">Path of that frame inside its repository (starts with the project folder), when known.</param>
 /// <param name="Line">Line of that frame, when known.</param>
 /// <param name="Samples">The most recent log lines of the group (full text, newest first), for digging into one error.</param>
+/// <param name="History">What a longer look back says about the group (see <see cref="GroupHistory"/>); null when the source cannot tell.</param>
 public sealed record ErrorGroup(
     string Key,
     string Title,
@@ -110,4 +111,22 @@ public sealed record ErrorGroup(
     string? Method,
     string? File,
     int? Line = null,
-    IReadOnlyList<LogEntry>? Samples = null);
+    IReadOnlyList<LogEntry>? Samples = null,
+    GroupHistory? History = null);
+
+/// <summary>
+/// What the days before the 24 hour window say about an error group. Only a source that counts on the server (Azure Monitor) has it.
+/// Its groups are counted over the whole window, not from the newest lines, so they are complete even when
+/// <see cref="LookbackDays"/> is 0 (the logs before the window could not be read, so "seen before" is not known).
+/// </summary>
+/// <param name="LookbackDays">How many whole days before the window the logs reach (at most the source's look back), 0 when unknown.</param>
+/// <param name="FirstBefore">The earliest sighting in those days, null when it was not seen.</param>
+/// <param name="LastBefore">The latest sighting before the window, null when it was not seen.</param>
+public sealed record GroupHistory(int LookbackDays, DateTimeOffset? FirstBefore, DateTimeOffset? LastBefore)
+{
+    /// <summary>True when the days before the window were read.</summary>
+    public bool Known => LookbackDays > 0;
+
+    /// <summary>True when the error was seen in the days before the window.</summary>
+    public bool SeenBefore => LastBefore is not null;
+}

@@ -151,6 +151,7 @@ public static class ErrorEvidenceText
         }
 
         sb.Append("This error is ").Append(GroupStatuses.Label(e.Status).ToLowerInvariant()).Append(". ");
+        if (e.GroupsComplete && ErrorsText.HistorySentence(group, e.Window) is { } history) sb.Append(history).Append(' ');
         if (!e.GroupsComplete)
         {
             sb.Append("Its first appearance is not known: older log lines were cut off.");

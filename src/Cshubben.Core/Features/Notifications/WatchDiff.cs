@@ -26,6 +26,12 @@ public sealed record WatchedRepoState(
 /// <param name="Text">One line for the toast, for example "181 / h now, 7.5× the usual rate".</param>
 public sealed record WatchedErrorSpike(string App, string Key, string Text);
 
+/// <summary>A kind of error an application had not logged in the days before, as the background Errors check saw it.</summary>
+/// <param name="App">Application name.</param>
+/// <param name="Key">The application and the error's fingerprint, so the same new error is reported once.</param>
+/// <param name="Text">The toast text: what the error is, how often since when.</param>
+public sealed record WatchedNewError(string App, string Key, string Text);
+
 public sealed record WatchedIssue(string Identifier, string Title, string Url);
 
 /// <summary>A pull request and Linear issue that disagree.</summary>
@@ -92,6 +98,23 @@ public static class WatchDiff
         }
 
         return events;
+    }
+
+    /// <summary>
+    /// New kinds of error that the previous check did not list. Each check lists the errors first seen in the latest hour, so one that goes on
+    /// is in both and is reported once; the seen-set keeps it from coming back after a restart.
+    /// </summary>
+    public static IReadOnlyList<NotificationEvent> NewErrors(IReadOnlyList<WatchedNewError>? previous, IReadOnlyList<WatchedNewError> current)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        if (previous is null) return Array.Empty<NotificationEvent>();
+
+        var known = new HashSet<string>(previous.Select(s => s.Key), StringComparer.OrdinalIgnoreCase);
+        return current
+            .Where(n => known.Add(n.Key))
+            .Select(n => new NotificationEvent(
+                "new-error:" + n.Key, NotificationKind.NewError, n.App, "", 0, n.Text, ErrorsScheme + Uri.EscapeDataString(n.App), n.App))
+            .ToList();
     }
 
     /// <summary>The application in a toast address made by <see cref="Errors"/>, or null when it is not one.</summary>

@@ -47,6 +47,27 @@ public static class WatchSources
     }
 
     /// <summary>
+    /// New kinds of error for the toast: "NullReferenceException · Repo.cs:154" and "3 times, first 5 min ago, not seen in the 14 days before". The key is
+    /// the application and the fingerprint, the same key the Errors page groups by.
+    /// </summary>
+    public static IReadOnlyList<WatchedNewError> FromNewErrors(IEnumerable<NewSignature> found, DateTimeOffset now)
+    {
+        ArgumentNullException.ThrowIfNull(found);
+        return found
+            .Select(s =>
+            {
+                var title = s.Title.Replace('\r', ' ').Replace('\n', ' ').Trim();
+                if (title.Length > MaxToastTitle) title = title[..(MaxToastTitle - 1)] + "…";
+                var text = title + "\n" + WatchDiff.N(s.Count) + (s.Count == 1 ? " time" : " times") + ", first " + ErrorsText.Ago(s.FirstSeen, now)
+                    + ", not seen in the " + WatchDiff.N(s.LookbackDays) + " days before";
+                return new WatchedNewError(s.App, s.App.ToLowerInvariant() + ":" + s.Key, text);
+            })
+            .ToList();
+    }
+
+    private const int MaxToastTitle = 120;
+
+    /// <summary>
     /// My open issues and the out-of-sync items worth a toast: merged pull request with the issue still open, and issue done with the
     /// pull request still open. "PR without an issue" and "issue without a PR" stay on the Linear page only, they are too common to interrupt for.
     /// </summary>

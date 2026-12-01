@@ -39,6 +39,13 @@ public interface IErrorSource
     /// </summary>
     Task<PerformanceReport> LoadPerformanceAsync(string app, CancellationToken cancellationToken = default) =>
         Task.FromResult(PerformanceReport.NotSupported);
+
+    /// <summary>
+    /// Kinds of error, in any application, first seen within <paramref name="recent"/> that the logs did not show in the days before
+    /// (see <see cref="SignatureGrouping.New"/>): a new bug is found while it is still rare. A source that cannot look back (Loki) returns nothing.
+    /// </summary>
+    Task<IReadOnlyList<NewSignature>> LoadNewSignaturesAsync(TimeSpan recent, CancellationToken cancellationToken = default) =>
+        Task.FromResult<IReadOnlyList<NewSignature>>(Array.Empty<NewSignature>());
 }
 
 /// <summary>What to read from Grafana. The caller builds it from the settings (this slice does not know about settings).</summary>

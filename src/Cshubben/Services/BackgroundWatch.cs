@@ -27,6 +27,10 @@ static class BackgroundWatch
     private static int _errorsBusy;
     private static DateTimeOffset _errorsAt = DateTimeOffset.MinValue;
     private static IReadOnlyList<WatchedErrorSpike>? _errorsBefore;
+    private static IReadOnlyList<WatchedNewError>? _newErrorsBefore;
+
+    /// <summary>A kind of error first seen this recently (and not in the days before) is reported as new.</summary>
+    public static readonly TimeSpan NewErrorWithin = TimeSpan.FromHours(1);
     private static string _errorsKey = "";
     private static DateTimeOffset _driftAt = DateTimeOffset.MinValue;
     private static DateTimeOffset _linearAt = DateTimeOffset.MinValue;
@@ -52,12 +56,12 @@ static class BackgroundWatch
                 }
             }
 
-            if (prefs.ErrorSpike && services is not null && settings.Errors.Enabled && now - _errorsAt >= ErrorsEvery
+            if ((prefs.ErrorSpike || prefs.NewError) && services is not null && settings.Errors.Enabled && now - _errorsAt >= ErrorsEvery
                 && ErrorsServices.SourceFor(services, settings.Errors) is { } errors
                 && Interlocked.CompareExchange(ref _errorsBusy, 1, 0) == 0)
             {
                 _errorsAt = now;
-                _ = Task.Run(() => CheckErrorsAsync(errors.Source, errors.Key, settings, services));
+                _ = Task.Run(() => CheckErrorsAsync(errors.Source, errors.Key, settings, services, prefs.NewError));
             }
 
             if ((prefs.LinearAssigned || prefs.LinearOutOfSync) && now - _linearAt >= LinearEvery
@@ -106,33 +110,70 @@ static class BackgroundWatch
 
     /// <summary>
     /// Reads the error counts (the same data and cache as the Errors page, so it opens at once) and reports applications that began
-    /// to spike. Only a saved sign-in is used, so a background check never opens a browser. The first check is a baseline.
+    /// to spike, and kinds of error first seen in the latest hour that the logs did not show in the days before (when
+    /// <paramref name="newErrors"/>). Only a saved sign-in is used, so a background check never opens a browser. The first check is a baseline.
     /// </summary>
-    private static async Task CheckErrorsAsync(IErrorSource source, string key, AppSettings settings, AppServices services)
+    private static async Task CheckErrorsAsync(IErrorSource source, string key, AppSettings settings, AppServices services, bool newErrors)
     {
         try
         {
-            using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
-            var snapshot = await PageCaches.Errors.GetAsync(key, PageCaches.ErrorsTtl, () => source.LoadAsync(timeout.Token)).ConfigureAwait(false);
-            var state = WatchSources.FromErrors(snapshot);
-
             // A different source or other settings is a new baseline, not a change.
-            if (!string.Equals(_errorsKey, key, StringComparison.Ordinal)) _errorsBefore = null;
-            _errorsKey = key;
+            if (!string.Equals(_errorsKey, key, StringComparison.Ordinal))
+            {
+                _errorsBefore = null;
+                _newErrorsBefore = null;
+                _errorsKey = key;
+            }
 
-            WatchSignals.SetSpikes(state);
-            var events = WatchDiff.Errors(_errorsBefore, state);
-            _errorsBefore = state;
-            if (events.Count > 0 && settings.Errors.AutoTriage) events = await AddTriageAsync(events, snapshot, source, key, settings, services).ConfigureAwait(false);
-            NotificationsHub.OnExtra(events, settings);
+            try
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+                var snapshot = await PageCaches.Errors.GetAsync(key, PageCaches.ErrorsTtl, () => source.LoadAsync(timeout.Token)).ConfigureAwait(false);
+                var state = WatchSources.FromErrors(snapshot);
+                WatchSignals.SetSpikes(state);
+                var events = WatchDiff.Errors(_errorsBefore, state);
+                _errorsBefore = state;
+                if (events.Count > 0 && settings.Errors.AutoTriage) events = await AddTriageAsync(events, snapshot, source, key, settings, services).ConfigureAwait(false);
+                NotificationsHub.OnExtra(events, settings);
+            }
+            catch (Exception)
+            {
+                // Not signed in, offline or the service is down: try again later. Keep the last state, so an outage is not a new spike.
+            }
+
+            if (newErrors)
+            {
+                using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
+                await CheckNewErrorsAsync(source, settings, timeout.Token).ConfigureAwait(false);
+            }
         }
         catch (Exception)
         {
-            // Not signed in, offline or the service is down: try again later. Keep the last state, so an outage is not a new spike.
+            // A convenience; never break the next check.
         }
         finally
         {
             Interlocked.Exchange(ref _errorsBusy, 0);
+        }
+    }
+
+    /// <summary>
+    /// Reports kinds of error that are new (see <see cref="IErrorSource.LoadNewSignaturesAsync"/>). Separate from the spike check, so a
+    /// workspace that refuses this query still gets spike toasts. Keeps the last state when it fails, so an outage is not news.
+    /// </summary>
+    private static async Task CheckNewErrorsAsync(IErrorSource source, AppSettings settings, CancellationToken cancellationToken)
+    {
+        try
+        {
+            var found = await source.LoadNewSignaturesAsync(NewErrorWithin, cancellationToken).ConfigureAwait(false);
+            var state = WatchSources.FromNewErrors(found, DateTimeOffset.UtcNow);
+            var events = WatchDiff.NewErrors(_newErrorsBefore, state);
+            _newErrorsBefore = state;
+            NotificationsHub.OnExtra(events, settings);
+        }
+        catch (Exception)
+        {
+            // Not signed in, a query the workspace refuses, or too slow: try again at the next check.
         }
     }
 

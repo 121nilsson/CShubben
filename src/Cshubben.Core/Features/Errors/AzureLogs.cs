@@ -249,11 +249,51 @@ public sealed class AzureLogsErrorSource : IErrorSource
         return ErrorsOverview.Build(window, AzureKql.ParseCounts(text, window), _query.KnownApps, now);
     }
 
+    /// <summary>
+    /// The groups are counted by the service (<see cref="AzureKql.Signatures"/>: the whole window and the days before it); the newest
+    /// lines only give the samples. When the counting query fails or answers nothing while there are lines, the groups come from the
+    /// lines as before, without a history.
+    /// </summary>
     public async Task<IReadOnlyList<ErrorGroup>> LoadGroupsAsync(string app, CancellationToken cancellationToken = default)
     {
-        var window = ErrorWindow.Default(_clock());
+        var now = _clock();
+        var window = ErrorWindow.Default(now);
         var text = await RunAsync("AppExceptions", AzureKql.ErrorLines(window, app, _query.IncludeWarnings, GroupRowLimit), GroupRowLimit, cancellationToken).ConfigureAwait(false);
-        return ErrorGrouping.Group(AzureKql.ParseLines(text, app), window);
+        var lines = AzureKql.ParseLines(text, app);
+
+        try
+        {
+            var hours = AzureKql.LookbackHours(now, window with { Start = window.Start - TimeSpan.FromDays(AzureKql.HistoryDays) });
+            var counted = await RunAsync(
+                "AppExceptions",
+                AzureKql.Signatures(window, app, _query.IncludeWarnings, AzureKql.HistoryDays, AzureKql.SignatureRows),
+                AzureKql.SignatureRows,
+                cancellationToken,
+                hours).ConfigureAwait(false);
+            var rows = AzureKql.ParseSignatures(counted, window, app);
+            if (rows.Count > 0 || lines.Count == 0)
+                return SignatureGrouping.Build(rows, lines, window, AzureKql.LookbackDays(AzureKql.ParseReach(counted), window.Start));
+        }
+        catch (Exception ex) when (ex is not OperationCanceledException)
+        {
+            // The workspace or the tool refused the counting query: the newest lines still give groups.
+        }
+
+        return ErrorGrouping.Group(lines, window);
+    }
+
+    public async Task<IReadOnlyList<NewSignature>> LoadNewSignaturesAsync(TimeSpan recent, CancellationToken cancellationToken = default)
+    {
+        var now = _clock();
+        var since = now - recent;
+        var hours = AzureKql.LookbackHours(now, new ErrorWindow(since - TimeSpan.FromDays(AzureKql.HistoryDays), recent, 1));
+        var text = await RunAsync(
+            "AppExceptions",
+            AzureKql.NewSignatures(since, _query.IncludeWarnings, AzureKql.HistoryDays, AzureKql.NewSignatureRows),
+            AzureKql.NewSignatureRows,
+            cancellationToken,
+            hours).ConfigureAwait(false);
+        return SignatureGrouping.New(AzureKql.ParseSignatures(text, null), AzureKql.LookbackDays(AzureKql.ParseReach(text), since));
     }
 
     public async Task<LastWeekLogs> LoadLastWeekAsync(ErrorWindow current, CancellationToken cancellationToken = default)
