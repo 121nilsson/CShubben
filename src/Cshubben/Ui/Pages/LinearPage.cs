@@ -389,7 +389,7 @@ sealed class LinearView : Component<LinearProps>
                 columns: [GridSize.Star(), GridSize.Auto],
                 rows: [GridSize.Auto],
                 button.Grid(column: 0),
-                (FlexRow(chips.ToArray()) with { ColumnGap = 2 }).VAlign(VerticalAlignment.Center).Margin(4, 0, 4, 0).Grid(column: 1)))
+                (FlexRow(chips.ToArray()) with { ColumnGap = 2 }).VAlign(VerticalAlignment.Center).MinWidth(96).Margin(4, 0, 4, 0).Grid(column: 1)))
             .Selected(selected)
             .CornerRadius(6)
             .WithKey(issue.Id);
