@@ -66,7 +66,7 @@ static class ErrorsKit
             line(VerticalAlignment.Top),
             line(VerticalAlignment.Center),
             chart,
-            TextBlock(peak.ToString()).FontSize(11).Foreground(Theme.SecondaryText).HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Top).Margin(2, 2, 0, 0)).Height(height);
+            TextBlock(peak.ToString()).FontSize(12).Foreground(Theme.SecondaryText).HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Top).Margin(2, 2, 0, 0)).Height(height);
     }
 
     /// <summary>Two time labels under a zoomed chart: when the slice starts and ends (local clock, with the date when it is not today).</summary>
