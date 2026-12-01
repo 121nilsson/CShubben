@@ -47,6 +47,9 @@ public static class DeployCorrelation
     {
         if (!complete) return null;
         if (group.FirstSeen < window.Start + TimeSpan.FromHours(1)) return null;
+
+        // Seen in the days before and not away for long: today's first line did not start with a deployment.
+        if (group.History is { Known: true, LastBefore: { } last } && group.FirstSeen - last < GroupStatuses.QuietBeforeReturn) return null;
         return Link(deploys, group.FirstSeen, NewErrorWindow, window.Step);
     }
 }

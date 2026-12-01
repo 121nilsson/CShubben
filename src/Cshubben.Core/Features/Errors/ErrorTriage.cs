@@ -57,8 +57,8 @@ public static class ErrorTriageSelection
         ArgumentNullException.ThrowIfNull(groups);
         return groups
             .Select(g => (Group: g, Status: GroupStatuses.Of(g, window, now, complete)))
-            .Where(x => x.Status is GroupStatus.New or GroupStatus.Rising or GroupStatus.Ongoing)
-            .OrderBy(x => x.Status switch { GroupStatus.New => 0, GroupStatus.Rising => 1, _ => 2 })
+            .Where(x => x.Status is GroupStatus.New or GroupStatus.Returned or GroupStatus.Rising or GroupStatus.Ongoing)
+            .OrderBy(x => x.Status switch { GroupStatus.New or GroupStatus.Returned => 0, GroupStatus.Rising => 1, _ => 2 })
             .ThenByDescending(x => GroupStatuses.RecentCount(x.Group, window))
             .ThenByDescending(x => x.Group.Count)
             .Select(x => (ErrorGroup?)x.Group)
@@ -114,6 +114,7 @@ public static class ErrorTriagePrompts
             .Append(", last ").Append(group.LastSeen.UtcDateTime.ToString("u", CultureInfo.InvariantCulture))
             .Append(", now ").Append(now.UtcDateTime.ToString("u", CultureInfo.InvariantCulture))
             .Append(", pods ").Append(group.Pods.Count.ToString(CultureInfo.InvariantCulture)).Append('\n');
+        if (ErrorsText.HistorySentence(group, evidence.Window) is { } history) sb.Append("History: ").Append(history).Append('\n');
         if (group.Method is not null) sb.Append("Top frame: ").Append(group.Method).Append('\n');
         if (group.File is not null)
             sb.Append("File: ").Append(group.File).Append(group.Line is { } l ? ":" + l.ToString(CultureInfo.InvariantCulture) : "").Append('\n');

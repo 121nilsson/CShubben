@@ -17,6 +17,9 @@ public enum GroupStatus
 
     /// <summary>Not seen for an hour or more.</summary>
     Stopped,
+
+    /// <summary>Seen before the window, then quiet for at least <see cref="GroupStatuses.QuietBeforeReturn"/>, and back now.</summary>
+    Returned,
 }
 
 /// <summary>How the groups of an application can be ordered.</summary>
@@ -49,9 +52,11 @@ public static class GroupSampling
     /// <summary>
     /// True when the groups cover every error of the window, false when older lines were cut off. <paramref name="lineLimit"/> is
     /// what the source reads at most (<see cref="IErrorSource.LineLimit"/>): a source that reads fewer lines hits its limit sooner.
+    /// Groups with a <see cref="ErrorGroup.History"/> were counted by the log service over the whole window, so they are complete.
     /// </summary>
     public static bool IsComplete(IReadOnlyList<ErrorGroup> groups, int lineLimit = MaxLines) =>
-        groups.Count < MaxGroups && groups.Sum(g => (long)g.Count) < lineLimit;
+        (groups.Count > 0 && groups.All(g => g.History is not null))
+        || (groups.Count < MaxGroups && groups.Sum(g => (long)g.Count) < lineLimit);
 }
 
 /// <summary>Decides the status of an error group from its counts. Pure, so every rule is tested.</summary>
@@ -62,15 +67,28 @@ public static class GroupStatuses
     private static readonly TimeSpan NewWithin = TimeSpan.FromHours(2);
     private static readonly TimeSpan QuietStart = TimeSpan.FromHours(3);
 
+    /// <summary>How long an error must have been away before it counts as back (<see cref="GroupStatus.Returned"/>).</summary>
+    public static readonly TimeSpan QuietBeforeReturn = TimeSpan.FromDays(3);
+
     /// <summary>
     /// The status of a group. <paramref name="complete"/> is false when older log lines were cut off (see
     /// <see cref="GroupSampling"/>); then a group is never called new, because its true first appearance is not known.
+    /// With a known <see cref="ErrorGroup.History"/> "new" means not seen in the days before the window (it stays new for the
+    /// whole window, also after it stopped: a bug that appeared today matters), and an error that was away for days is back.
     /// </summary>
     public static GroupStatus Of(ErrorGroup group, ErrorWindow window, DateTimeOffset now, bool complete = true)
     {
+        var history = complete && group.History is { Known: true } h ? h : null;
+        if (history is not null)
+        {
+            if (history.LastBefore is not { } lastBefore) return GroupStatus.New;
+            if (group.FirstSeen - lastBefore >= QuietBeforeReturn) return GroupStatus.Returned;
+        }
+
         if (now - group.LastSeen >= Recent) return GroupStatus.Stopped;
 
-        if (complete && now - group.FirstSeen <= NewWithin && group.FirstSeen >= window.Start + QuietStart)
+        // Without a history, an error that turned up after a quiet start of the window is the best guess at new.
+        if (complete && history is null && now - group.FirstSeen <= NewWithin && group.FirstSeen >= window.Start + QuietStart)
             return GroupStatus.New;
 
         var recentBuckets = Buckets(window, Recent);
@@ -104,6 +122,7 @@ public static class GroupStatuses
         GroupStatus.Rising => "Rising",
         GroupStatus.Fading => "Fading",
         GroupStatus.Stopped => "Stopped",
+        GroupStatus.Returned => "Back",
         _ => "Ongoing",
     };
 
@@ -150,7 +169,7 @@ public static class GroupOrdering
     private static int Rank(GroupStatus status) => status switch
     {
         GroupStatus.Rising => 0,
-        GroupStatus.New => 1,
+        GroupStatus.New or GroupStatus.Returned => 1,
         GroupStatus.Ongoing => 2,
         GroupStatus.Fading => 3,
         _ => 4,

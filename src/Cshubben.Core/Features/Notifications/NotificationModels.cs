@@ -16,6 +16,9 @@ public enum NotificationKind
 
     /// <summary>An application started to spike in the logs (background Errors check).</summary>
     ErrorSpike,
+
+    /// <summary>An application logged a kind of error it had not logged in the days before (background Errors check).</summary>
+    NewError,
     ChangesRequested,
     ReReviewRequested,
     ReviewRequested,
@@ -124,6 +127,9 @@ public sealed record NotificationPrefs
     /// <summary>An application started to spike in the logs.</summary>
     public bool ErrorSpike { get; init; } = true;
 
+    /// <summary>An application logged a kind of error it had not logged in the days before.</summary>
+    public bool NewError { get; init; } = true;
+
     /// <summary>A Linear issue was assigned to me.</summary>
     public bool LinearAssigned { get; init; } = true;
 
@@ -169,6 +175,7 @@ public sealed record NotificationPrefs
         NotificationKind.MainRed => MainRed,
         NotificationKind.DeployFailed => DeployFailed,
         NotificationKind.ErrorSpike => ErrorSpike,
+        NotificationKind.NewError => NewError,
         NotificationKind.LinearAssigned => LinearAssigned,
         NotificationKind.LinearOutOfSync => LinearOutOfSync,
         NotificationKind.Comment => Comment,

@@ -505,7 +505,8 @@ sealed class ErrorsPage : Component<PageContext>
                 ErrorsKit.RangeAxis(zoom.From, zoom.To));
 
         var meta = FlexRow(
-            Kit.Muted("first " + ErrorsText.Ago(group.FirstSeen, now) + " · last " + ErrorsText.Ago(group.LastSeen, now)),
+            Kit.Muted("first " + ErrorsText.Ago(ErrorsText.FirstSighting(group), now) + " · last " + ErrorsText.Ago(group.LastSeen, now)),
+            ErrorsText.HistoryLine(group) is { } history && complete ? Kit.Muted(history) : null,
             (status is GroupStatus.Fading or GroupStatus.Stopped) ? Kit.Muted(GroupStatuses.Label(status).ToLowerInvariant()) : null,
             group.Pods.Count == 0 ? null : Kit.Muted(group.Pods.Count + (group.Pods.Count == 1 ? " pod" : " pods")),
             repo is null ? null : Kit.Pill(repo, Tone.Neutral)) with { Wrap = FlexWrap.Wrap, ColumnGap = 12, RowGap = 4 };
@@ -530,12 +531,12 @@ sealed class ErrorsPage : Component<PageContext>
         return body.WithKey(group.Key);
     }
 
-    /// <summary>The pills at the top right of an error: "New" or "Rising" when that is so (quiet otherwise), and how many errors.</summary>
+    /// <summary>The pills at the top right of an error: "New", "Back" or "Rising" when that is so (quiet otherwise), and how many errors.</summary>
     private static Element[] Badges(GroupStatus status, int count)
     {
         // Plain text, not pills: only "Rising" and "New" carry a color, and the count is muted.
         var badges = new List<Element>();
-        if (status == GroupStatus.New) badges.Add(TextBlock("New").FontSize(12).SemiBold().Foreground(Kit.Fg(Tone.Warning)));
+        if (status is GroupStatus.New or GroupStatus.Returned) badges.Add(TextBlock(GroupStatuses.Label(status)).FontSize(12).SemiBold().Foreground(Kit.Fg(Tone.Warning)));
         else if (status == GroupStatus.Rising) badges.Add(TextBlock("Rising").FontSize(12).SemiBold().Foreground(Kit.Fg(Tone.Danger)));
         badges.Add(Kit.Muted(count + (count == 1 ? " error" : " errors")));
         return badges.ToArray();
