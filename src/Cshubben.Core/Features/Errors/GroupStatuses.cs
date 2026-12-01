@@ -148,7 +148,10 @@ public static class GroupOrdering
         _ => "Most frequent",
     };
 
-    /// <summary>The groups in the order asked for. Ties are broken the same way every time, so the list does not jump around.</summary>
+    /// <summary>
+    /// The groups in the order asked for. Ties are broken the same way every time, so the list does not jump around. "Most frequent" and
+    /// "Trending up" put expected rejections (<see cref="ErrorKind.Expected"/>) after the real errors.
+    /// </summary>
     public static IReadOnlyList<ErrorGroup> Order(
         IReadOnlyList<ErrorGroup> groups, GroupSort sort, ErrorWindow window, DateTimeOffset now, bool complete = true)
     {
@@ -157,10 +160,11 @@ public static class GroupOrdering
             GroupSort.Latest => groups.OrderByDescending(g => g.LastSeen).ThenByDescending(g => g.Count),
             GroupSort.Newest => groups.OrderByDescending(g => g.FirstSeen).ThenByDescending(g => g.Count),
             GroupSort.Rising => groups
-                .OrderBy(g => Rank(GroupStatuses.Of(g, window, now, complete)))
+                .OrderBy(g => g.Kind == ErrorKind.Expected)
+                .ThenBy(g => Rank(GroupStatuses.Of(g, window, now, complete)))
                 .ThenByDescending(g => GroupStatuses.RecentCount(g, window))
                 .ThenByDescending(g => g.Count),
-            _ => groups.OrderByDescending(g => g.Count).ThenByDescending(g => g.LastSeen),
+            _ => groups.OrderBy(g => g.Kind == ErrorKind.Expected).ThenByDescending(g => g.Count).ThenByDescending(g => g.LastSeen),
         };
 
         return ordered.ThenBy(g => g.Key, StringComparer.Ordinal).ToList();

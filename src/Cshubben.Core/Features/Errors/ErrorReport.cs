@@ -120,6 +120,7 @@ public static class ErrorReport
 
         if (status is GroupStatus.New or GroupStatus.Returned or GroupStatus.Rising or GroupStatus.Fading or GroupStatus.Stopped)
             sb.Append("- Status: ").Append(GroupStatuses.Label(status).ToLowerInvariant()).Append('\n');
+        if (group.Kind == ErrorKind.Expected) sb.Append("- Expected rejection (a business rule or validation said no), not a crash\n");
         if (ErrorsText.HistoryLine(group) is { } history) sb.Append("- ").Append(char.ToUpperInvariant(history[0])).Append(history[1..]).Append('\n');
 
         if (firstSeenAfter is not null) sb.Append("- ").Append(ErrorsText.DeployLine("First seen", firstSeenAfter)).Append('\n');

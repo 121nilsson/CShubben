@@ -461,3 +461,43 @@ public class LatestCodeTests
         Assert.Contains("read it with get_file or find it with search_code before you conclude", prompt.SystemPrompt, StringComparison.Ordinal);
     }
 }
+
+public class ExpectedErrorTests
+{
+    private const string Refused = "Can not delete property with id: [1], as it is connected to resources\n"
+        + "iBinder.BuildingBlocks.Core.Exceptions.DomainRuleException: Can not delete property with id: [1], as it is connected to resources\n"
+        + "   at Properties.Core.Services.PropertyService.Delete in /src/Properties.Core/Services/PropertyService.cs:line 238";
+
+    [Fact]
+    public void Rule_and_validation_exceptions_are_expected_rejections_with_a_hint()
+    {
+        var fp = ErrorFingerprints.Of(Refused);
+        Assert.Equal(ErrorKind.Expected, fp.Kind);
+        Assert.Contains("Expected rejection: DomainRuleException", fp.Hint, StringComparison.Ordinal);
+        Assert.Contains("DomainRuleException · PropertyService.cs:238", fp.Title, StringComparison.Ordinal);
+
+        Assert.True(ExpectedErrors.IsExpected("FluentValidation.ValidationException"));
+        Assert.True(ExpectedErrors.IsExpected("Outer+NotFoundException"));
+        Assert.False(ExpectedErrors.IsExpected("System.NullReferenceException"));
+        Assert.Equal(ErrorKind.Exception, ErrorFingerprints.Of("System.NullReferenceException: x\n   at A.B in /src/A/B.cs:line 1").Kind);
+    }
+
+    [Fact]
+    public void Expected_rejections_sort_below_real_errors_are_low_priority_and_raise_no_toast()
+    {
+        var now = new DateTimeOffset(2026, 11, 24, 12, 0, 0, TimeSpan.Zero);
+        var window = ErrorWindow.Default(now);
+        var expected = ErrorGrouping.Group(Enumerable.Range(0, 50).Select(i => new LogEntry(now.AddMinutes(-i - 1), "a", "p", "Error", Refused)).ToList(), window).Single();
+        var real = ErrorGrouping.Group(new[] { new LogEntry(now.AddMinutes(-2), "a", "p", "Error", "System.NullReferenceException: x\n   at A.B in /src/A/B.cs:line 1") }, window).Single();
+
+        var ordered = GroupOrdering.Order(new[] { expected, real }, GroupSort.Frequent, window, now);
+        Assert.Same(real, ordered[0]);
+        Assert.Same(expected, GroupOrdering.Order(new[] { expected, real }, GroupSort.Latest, window, now)[0]);
+        Assert.Equal(4, ErrorIssue.PriorityOf(expected, GroupStatus.New));
+        Assert.Same(real, ErrorTriageSelection.Pick(new[] { expected, real }, window, now, true));
+
+        var row = new SignatureRow("a", "x|1", 3, now.AddMinutes(-5), now.AddMinutes(-1), new[] { "p" }, new LogEntry(now, "a", "p", "Error", Refused), Array.Empty<int>(), null, null);
+        Assert.Empty(SignatureGrouping.New(new[] { row }, 14));
+        Assert.Contains("Expected rejection", ErrorReport.Group("a", expected, GroupStatus.Ongoing, null, null, null, now), StringComparison.Ordinal);
+    }
+}

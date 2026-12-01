@@ -64,7 +64,8 @@ public static class ReleaseHealth
             var afterRate = PerHour(afterSum, afterSpan);
 
             var newErrors = (groups ?? Array.Empty<ErrorGroup>()).Count(g =>
-                g.History is { Known: true } h
+                g.Kind != ErrorKind.Expected
+                && g.History is { Known: true } h
                 && (h.LastBefore is null || g.FirstSeen - h.LastBefore.Value >= GroupStatuses.QuietBeforeReturn)
                 && g.FirstSeen >= d.DeployedAt && g.FirstSeen < Min(next, end));
 

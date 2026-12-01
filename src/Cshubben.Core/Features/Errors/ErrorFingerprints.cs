@@ -127,12 +127,13 @@ public static class ErrorFingerprints
                 ? FileName(file) + ":" + lineNumber.Value.ToString(CultureInfo.InvariantCulture)
                 : ShortMethod(method) ?? ShortName(logger);
             var detail = first.Trim().Length > 0 ? Truncate(first.Trim(), 200) : ShortName(logger);
+            var expected = ExpectedErrors.IsExpected(exceptionType);
             return new ErrorFingerprint(
                 exceptionType + "|" + logger + "|" + where,
                 ShortName(exceptionType) + (shownWhere.Length > 0 ? " · " + shownWhere : ""),
                 detail,
-                null,
-                ErrorKind.Exception,
+                expected ? ExpectedErrors.Hint(exceptionType) : null,
+                expected ? ErrorKind.Expected : ErrorKind.Exception,
                 exceptionType,
                 method,
                 file,
