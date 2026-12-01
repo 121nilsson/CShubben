@@ -201,10 +201,10 @@ sealed class ErrorAnalysisPanel : Component<ErrorAnalysisProps>
         }
 
         var button = FlexRow(
-            Button(running ? "Working…" : cached is null ? "✦ Ask Claude to analyse" : "Analyse again", () => _ = Run(false))
+            Button(running ? "Working…" : cached is null ? "Ask Claude to analyse" : "Analyse again", () => _ = Run(false))
                 .AccentButton().IsEnabled(!running).AutomationName("Ask Claude to analyse this error"),
             deepAvailable
-                ? Button("Analyse with code", () => _ = Run(true)).IsEnabled(!running)
+                ? Button("Analyse with code", () => _ = Run(true)).SubtleButton().IsEnabled(!running)
                     .ToolTip("Checks the deployed commit out in a temporary folder and lets Claude read it (read only). Slower and costs more.")
                     .AutomationName("Analyse this error with Claude reading the deployed code")
                 : null) with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 4 };

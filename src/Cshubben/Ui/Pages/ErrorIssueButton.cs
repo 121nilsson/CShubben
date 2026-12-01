@@ -77,7 +77,7 @@ sealed class ErrorIssueButton : Component<ErrorIssueProps>
 
         if (!open)
         {
-            return Button("Create Linear issue", () => setOpen(true)).AutomationName("Create a Linear issue for this error");
+            return Button("Create Linear issue", () => setOpen(true)).SubtleButton().AutomationName("Create a Linear issue for this error");
         }
 
         var names = teams.Select(t => t.Key + " · " + t.Name).ToArray();

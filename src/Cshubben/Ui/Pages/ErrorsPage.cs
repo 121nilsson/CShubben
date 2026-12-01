@@ -246,13 +246,12 @@ sealed class ErrorsPage : Component<PageContext>
 
     private static Element Section(string label, int count, Tone tone) =>
         HStack(6,
-            TextBlock(label.ToUpperInvariant()).FontSize(11).SemiBold().Foreground(Kit.Fg(tone)),
-            TextBlock(count.ToString()).FontSize(11).Foreground(Theme.SecondaryText))
+            TextBlock(label).FontSize(12).SemiBold().Foreground(Kit.Fg(tone)),
+            TextBlock(count.ToString()).FontSize(12).Foreground(Theme.SecondaryText))
             .Margin(4, 12, 0, 2);
 
     private static Element AppRow(AppSpike app, ErrorWindow window, bool isSelected, int peak, Action<string> pick)
     {
-        var tone = app.IsSpike ? Tone.Danger : Tone.Neutral;
         var level = SpikeLevels.Of(app.Factor);
         var rate = app.Total == 0 ? "no errors" : ErrorsText.PerHour(app, window);
         var quiet = app.Total == 0;
@@ -268,19 +267,20 @@ sealed class ErrorsPage : Component<PageContext>
                     .AutomationName("spiking " + ErrorsText.Factor(app.Factor) + " above usual")
                 : Empty()).Margin(8, 0, 0, 0).Grid(column: 1));
 
-        var glyph = TextBlock(ErrorsText.TrendGlyph(app.Trend)).Foreground(app.IsSpike ? Kit.Fg(Tone.Danger) : Theme.SecondaryText)
+        var glyph = TextBlock(ErrorsText.TrendGlyph(app.Trend)).Foreground(Theme.SecondaryText)
             .AutomationName(ErrorsText.TrendWord(app.Trend));
-        var rateText = app.IsSpike ? TextBlock(rate).FontSize(12).Foreground(Kit.Fg(Tone.Danger)) : Kit.Muted(rate);
+        var rateText = Kit.Muted(rate);
 
+        // A flat line says nothing, so an application whose bars would be under an eighth of the list's scale gets none.
+        var showBars = app.IsSpike || isSelected || ErrorsKit.Peak(app.Counts, ListBars) * 8 >= peak;
         var body = VStack(6,
             title,
             HStack(6, glyph, rateText),
-            ErrorsKit.Bars(app.Counts, ListBars, 22, tone, peak));
+            showBars ? ErrorsKit.Bars(app.Counts, ListBars, 22, Tone.Neutral, peak) : null);
 
-        // Only a severe spike tints the whole row; lesser spikes get a red edge. The picked row is filled and its strip is the
+        // Red is kept for the multiplier and a thin edge; the card stays graphite. The picked row is filled and its strip is the
         // one blue thing in the list (blue means "picked").
-        var severe = app.IsSpike && level == SpikeLevel.Severe;
-        var fill = severe ? Kit.Bg(Tone.Danger) : isSelected ? Theme.SubtleFill : Theme.CardBackground;
+        var fill = isSelected ? Theme.SubtleFill : Theme.CardBackground;
         var stripColor = isSelected ? Theme.Accent : app.IsSpike ? Kit.Fg(Tone.Danger) : Theme.CardBackground;
         var strip = Border(Empty()).Width(3).Margin(0, 6, 0, 6).CornerRadius(2).Background(stripColor);
         var row = Border(Grid(
@@ -379,9 +379,9 @@ sealed class ErrorsPage : Component<PageContext>
 
         var commitUrl = startLink is null ? null : ErrorLinks.CommitUrl(repo, startLink.Deploy.Sha);
         var overviewActions = FlexRow(
-            commitUrl is null ? null : Button("Open deploy on GitHub", () => ExternalActions.OpenUrl(commitUrl)).AutomationName("Open the deployed commit on GitHub"),
-            Button("Copy summary", () => ExternalActions.Copy(ErrorReport.App(app, window, found ?? Array.Empty<ErrorGroup>(), onset, startLink, repo, now, weekly)))
-                .AutomationName("Copy a summary of " + app.App))
+            commitUrl is null ? null : Button("Open deploy on GitHub", () => ExternalActions.OpenUrl(commitUrl)).SubtleButton().AutomationName("Open the deployed commit on GitHub"),
+            Button("Copy app summary", () => ExternalActions.Copy(ErrorReport.App(app, window, found ?? Array.Empty<ErrorGroup>(), onset, startLink, repo, now, weekly)))
+                .SubtleButton().AutomationName("Copy a summary of " + app.App))
             with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 4 };
 
         var overview = Card(VStack(12,
@@ -488,7 +488,7 @@ sealed class ErrorsPage : Component<PageContext>
                 location is null
                     ? null
                     : TextBlock(location).FontFamily(mono).FontSize(12).Foreground(Theme.SecondaryText)).Grid(column: 0),
-            HStack(6, Badges(status, group.Count, tone)).VAlign(VerticalAlignment.Top).Margin(12, 0, 0, 0).Grid(column: 1));
+            HStack(12, Badges(status, group.Count)).VAlign(VerticalAlignment.Top).Margin(12, 0, 0, 0).Grid(column: 1));
 
         // The chart zooms in on when this error happened, so a short burst is not one bar among 72.
         var zoom = ErrorZoom.Around(group.Counts, window, group.FirstSeen, group.LastSeen);
@@ -496,7 +496,7 @@ sealed class ErrorsPage : Component<PageContext>
         var chart = zoom.Counts.Count == 0
             ? null
             : VStack(2,
-                ErrorsKit.GridBars(zoom.Counts, zoom.Counts.Count, 44, tone, zoomMarkers),
+                ErrorsKit.GridBars(zoom.Counts, zoom.Counts.Count, 28, tone, zoomMarkers),
                 ErrorsKit.RangeAxis(zoom.From, zoom.To));
 
         var meta = FlexRow(
@@ -526,12 +526,13 @@ sealed class ErrorsPage : Component<PageContext>
     }
 
     /// <summary>The pills at the top right of an error: "New" or "Rising" when that is so (quiet otherwise), and how many errors.</summary>
-    private static Element[] Badges(GroupStatus status, int count, Tone tone)
+    private static Element[] Badges(GroupStatus status, int count)
     {
+        // Plain text, not pills: only "Rising" and "New" carry a color, and the count is muted.
         var badges = new List<Element>();
-        if (status == GroupStatus.New) badges.Add(Kit.Pill("New", Tone.Warning));
-        else if (status == GroupStatus.Rising) badges.Add(Kit.Pill("Rising", Tone.Danger));
-        badges.Add(Kit.Pill(count + (count == 1 ? " error" : " errors"), tone));
+        if (status == GroupStatus.New) badges.Add(TextBlock("New").FontSize(12).SemiBold().Foreground(Kit.Fg(Tone.Warning)));
+        else if (status == GroupStatus.Rising) badges.Add(TextBlock("Rising").FontSize(12).SemiBold().Foreground(Kit.Fg(Tone.Danger)));
+        badges.Add(Kit.Muted(count + (count == 1 ? " error" : " errors")));
         return badges.ToArray();
     }
 
@@ -552,7 +553,7 @@ sealed class ErrorsPage : Component<PageContext>
         var samples = group.Samples ?? Array.Empty<LogEntry>();
         var latest = samples.Count > 0 ? samples[0] : null;
 
-        Element Label(string text) => TextBlock(text.ToUpperInvariant()).FontSize(11).SemiBold().Foreground(Theme.SecondaryText);
+        Element Label(string text) => TextBlock(text).FontSize(12).SemiBold().Foreground(Theme.SecondaryText);
         Element Code(string text) => TextBlock(text).FontFamily(mono).FontSize(12).TextWrapping().IsTextSelectionEnabled();
 
         // At the commit that is deployed when that is known, so the line numbers of the stack trace match the code.
@@ -569,7 +570,7 @@ sealed class ErrorsPage : Component<PageContext>
                 : Button(running is null ? "Open in GitHub" : "Open as deployed", () => ExternalActions.OpenUrl(url))
                     .AutomationName(running is null ? "Open the file in GitHub" : "Open the file in GitHub at the deployed commit"),
             latest is null ? null : Button("Copy log line", () => ExternalActions.Copy(latest.Message)).SubtleButton().AutomationName("Copy the full log line"),
-            Button("Copy summary", () => ExternalActions.Copy(ErrorReport.Group(app.App, group, status, repo, running, firstSeenAfter, now)))
+            Button("Copy error summary", () => ExternalActions.Copy(ErrorReport.Group(app.App, group, status, repo, running, firstSeenAfter, now)))
                 .SubtleButton().AutomationName("Copy a summary of this error"),
             group.Method is null ? null : Button("Copy location", () => ExternalActions.Copy(group.Method + (group.File is null ? "" : " (" + group.File + (group.Line is { } n ? ":" + n : "") + ")"))).SubtleButton().AutomationName("Copy the code location"))
             with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 4 };
