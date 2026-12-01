@@ -6,8 +6,8 @@ namespace Cshubben.Core.Features.Errors;
 /// <param name="Requests">In how many different requests (operations) it was made.</param>
 public sealed record SlowCall(string Type, string Target, string Text, int Count, double P50Ms, double P95Ms, double TotalMs, int Requests);
 
-/// <summary>One endpoint whose slowest requests take long.</summary>
-public sealed record SlowRequest(string Name, int Count, double P50Ms, double P95Ms, double TotalMs);
+/// <summary>One endpoint whose slowest requests take long. <paramref name="DepMs"/> is the time its requests spent in outgoing calls they made themselves.</summary>
+public sealed record SlowRequest(string Name, int Count, double P50Ms, double P95Ms, double TotalMs, double DepMs = 0);
 
 /// <summary>
 /// The same call made many times inside one request: the signature of a query in a loop (N+1) or of a missing batch.

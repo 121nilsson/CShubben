@@ -99,7 +99,9 @@ public static class PerformanceText
                 foreach (var r in report.Requests.Take(rows))
                 {
                     sb.Append("- ").Append(ToolArgs.Cut(r.Name, 160)).Append(": ").Append(Count(r.Count, "request")).Append(", p50 ").Append(Duration(r.P50Ms))
-                        .Append(", p95 ").Append(Duration(r.P95Ms)).Append(", ").Append(Duration(r.TotalMs)).Append(" in total\n");
+                        .Append(", p95 ").Append(Duration(r.P95Ms)).Append(", ").Append(Duration(r.TotalMs)).Append(" in total");
+                    if (r.DepMs > 0) sb.Append(", ").Append(Duration(r.DepMs)).Append(" of it waiting for calls the request made itself");
+                    sb.Append('\n');
                 }
             }
         }

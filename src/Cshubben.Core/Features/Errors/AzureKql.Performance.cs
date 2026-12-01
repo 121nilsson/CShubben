@@ -47,23 +47,30 @@ public static partial class AzureKql
         + " | where P95 >= " + SlowCallMs.ToString(CultureInfo.InvariantCulture) + " or Total >= " + HeavyTotalMs.ToString(CultureInfo.InvariantCulture)
         + " | top " + RowCap(limit) + " by Total desc";
 
-    /// <summary>Endpoints with a slow tail, the slowest first.</summary>
+    /// <summary>
+    /// Endpoints with a slow tail, the slowest first, with the time their requests spent in outgoing calls. A call belongs to a request
+    /// when its <c>ParentId</c> is the request's <c>Id</c>, so only the calls the request made itself are counted; calls that run in
+    /// parallel can add up to more than the request took.
+    /// </summary>
     public static string SlowRequests(ErrorWindow window, string app, int limit) =>
         Scope("AppRequests", window, app)
-        + " | summarize Count = count(), P50 = percentile(DurationMs, 50), P95 = percentile(DurationMs, 95), Total = sum(DurationMs) by Name"
+        + " | project Id, Name, DurationMs"
+        + " | join kind=leftouter (" + Scope("AppDependencies", window, app) + " | summarize DepMs = sum(DurationMs) by ParentId) on $left.Id == $right.ParentId"
+        + " | summarize Count = count(), P50 = percentile(DurationMs, 50), P95 = percentile(DurationMs, 95), Total = sum(DurationMs), DepMs = sum(DepMs) by Name"
         + " | where Count >= 5 and P95 >= " + SlowRequestMs.ToString(CultureInfo.InvariantCulture)
         + " | top " + RowCap(limit) + " by P95 desc";
 
     /// <summary>
     /// The same call made <see cref="RepeatThreshold"/> times or more in one request, the ones that cost the most time first.
     /// The request is named from <c>AppRequests</c>, because dependencies of a background job (Service Bus) have no operation name.
+    /// One name per operation (the first request), or an operation with two requests would be counted twice.
     /// </summary>
     public static string RepeatedCalls(ErrorWindow window, string app, int limit) =>
         Scope("AppDependencies", window, app)
         + " | extend Text = " + Normalised.ReplaceLineEndings("")
         + " | summarize Calls = count(), Ms = sum(DurationMs) by OperationId, OperationName, Type = DependencyType, Target, Text"
         + " | where Calls >= " + RepeatThreshold.ToString(CultureInfo.InvariantCulture)
-        + " | join kind=leftouter (" + Scope("AppRequests", window, app) + " | project OperationId, RequestName = Name) on OperationId"
+        + " | join kind=leftouter (" + Scope("AppRequests", window, app) + " | summarize arg_min(TimeGenerated, Name) by OperationId | project OperationId, RequestName = Name) on OperationId"
         + " | extend Request = coalesce(RequestName, OperationName)"
         + " | summarize Requests = count(), AvgCalls = avg(Calls), MaxCalls = max(Calls), AvgMs = avg(Ms), Total = sum(Ms) by Request, Type, Target, Text"
         + " | top " + RowCap(limit) + " by Total desc";
@@ -90,7 +97,7 @@ public static partial class AzureKql
         {
             var name = Str(row, "Name");
             if (string.IsNullOrWhiteSpace(name)) continue;
-            list.Add(new SlowRequest(name.Trim(), Whole(row, "Count"), Num(row, "P50"), Num(row, "P95"), Num(row, "Total")));
+            list.Add(new SlowRequest(name.Trim(), Whole(row, "Count"), Num(row, "P50"), Num(row, "P95"), Num(row, "Total"), Num(row, "DepMs")));
         }
 
         return list;

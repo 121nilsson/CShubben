@@ -244,3 +244,43 @@ public class PerformanceReasonTests
         Assert.Contains("About 4 calls per request", text, StringComparison.Ordinal);
     }
 }
+
+public class PerformanceAttributionTests
+{
+    private static readonly ErrorWindow Window = ErrorWindow.Ending(new DateTimeOffset(2026, 11, 23, 12, 0, 0, TimeSpan.Zero), TimeSpan.FromMinutes(5), 12);
+
+    [Fact]
+    public void A_repeated_call_names_one_request_per_operation_so_nothing_is_counted_twice()
+    {
+        var kql = AzureKql.RepeatedCalls(Window, "binders-api", 15);
+        Assert.Contains("summarize arg_min(TimeGenerated, Name) by OperationId", kql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Endpoint_call_time_counts_only_calls_the_request_made_itself()
+    {
+        var kql = AzureKql.SlowRequests(Window, "binders-api", 15);
+        Assert.Contains("on $left.Id == $right.ParentId", kql, StringComparison.Ordinal);
+        Assert.Contains("DepMs = sum(DepMs) by Name", kql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Call_time_is_read_and_printed_and_is_optional()
+    {
+        var rows = AzureKql.ParseSlowRequests("[{\"Name\":\"POST /a\",\"Count\":9,\"P50\":10,\"P95\":700,\"Total\":600000,\"DepMs\":\"252000\"},{\"Name\":\"GET /b\",\"Count\":9,\"P50\":10,\"P95\":700,\"Total\":6000}]");
+        Assert.Equal(252_000, rows[0].DepMs);
+        Assert.Equal(0, rows[1].DepMs);
+
+        var report = new PerformanceReport(true, Array.Empty<SlowCall>(), rows, Array.Empty<RepeatedCall>(), Array.Empty<string>());
+        var text = PerformanceText.Report(report, "binders-api");
+        Assert.Contains("4.2 min of it waiting for calls the request made itself", text, StringComparison.Ordinal);
+        Assert.Equal(1, text.Split("waiting for calls").Length - 1);
+    }
+
+    [Fact]
+    public void The_prompt_tells_claude_where_to_look_for_a_url_that_is_not_in_the_code()
+    {
+        var prompt = PerformancePrompts.Analyze("a", new PerformanceReport(true, Array.Empty<SlowCall>(), Array.Empty<SlowRequest>(), Array.Empty<RepeatedCall>(), Array.Empty<string>()), null);
+        Assert.Contains("distinctive path segment", prompt.SystemPrompt, StringComparison.Ordinal);
+    }
+}

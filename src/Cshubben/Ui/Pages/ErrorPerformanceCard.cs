@@ -52,8 +52,12 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
         var (running, setRunning) = UseState(false, true);
         var (analysisError, setAnalysisError) = UseState("", true);
         var (answerTick, setAnswerTick) = UseState(0, true);
+        var (stage, setStage) = UseState("", true);
+        var (all, setAll) = UseState(false);
+        var boundRepo = RepoBindings.RepoFor(props.Errors, props.App);
+        var deepAvailable = !claude.IsDemo && boundRepo is not null && CodeCheckout.Available(props.Errors, boundRepo);
 
-        async Task Analyse()
+        async Task Analyse(bool deep)
         {
             if (report is null) return;
             setRunning(true);
@@ -61,7 +65,8 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
             try
             {
                 var errors = props.Errors;
-                var repo = RepoBindings.RepoFor(errors, props.App);
+                var repo = boundRepo;
+                setStage("Claude is analysing the timings…");
                 var prompt = PerformancePrompts.Analyze(props.App, report, repo);
                 var request = new ClaudeRequest(prompt.SystemPrompt, prompt.UserPrompt) { Feature = ClaudeFeature.ErrorAnalysis };
 
@@ -93,6 +98,38 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
                     }
                 }
 
+                // Analysis with code: the deployed commit in a temporary worktree that Claude may read (Read, Grep, Glob; nothing else).
+                CodeCheckout? checkout = null;
+                var basis = repo is null ? "Only the timings: no repository is bound, so Claude could not read code." : "The timings, and the code of " + repo + " on its default branch.";
+                if (deep)
+                {
+                    try
+                    {
+                        if (repo is null) throw new CodeCheckoutException("No repository is bound to this application, so there is no code to check out.");
+                        setStage("Finding the deployed version of " + repo + "…");
+                        var deploys = await ErrorsServices.DeploysAsync(props.Services, errors, props.SourceKey, props.App, props.Demo, CancellationToken.None);
+                        var sha = DeployCorrelation.Before(deploys, DateTimeOffset.UtcNow)?.Sha;
+                        checkout = await CodeCheckout.OpenAsync(errors, repo, sha, setStage, CancellationToken.None);
+                        request = request with
+                        {
+                            SystemPrompt = request.SystemPrompt + "\n\n" + CodeWorktree.PromptRules(repo, checkout.Sha, ClaudeCodeAccess.DefaultMaxTurns),
+                            Code = new ClaudeCodeAccess(checkout.Folder),
+                            Timeout = ClaudeRequest.ReviewTimeout,
+                        };
+                        basis = "The timings, and the code of " + repo + " at the deployed commit " + checkout.Sha[..7] + " (Read, Grep and Glob in a temporary checkout; at most "
+                            + ClaudeCodeAccess.DefaultMaxTurns + " steps and $" + ClaudeCodeAccess.DefaultBudgetUsd.ToString("0.00", CultureInfo.InvariantCulture) + ").";
+                        setStage("Claude is reading the code and analysing the timings…");
+                    }
+                    catch (CodeCheckoutException ex)
+                    {
+                        host?.Dispose();
+                        setAnalysisError(ex.Message);
+                        setRunning(false);
+                        setAnswerTick(answerTick + 1);
+                        return;
+                    }
+                }
+
                 ClaudeResult result;
                 try
                 {
@@ -102,15 +139,14 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
                 {
                     connections = host?.Connections ?? 0;
                     host?.Dispose();
+                    checkout?.Dispose();
                 }
 
                 if (!result.Success)
                     setAnalysisError(result.Error == ClaudeErrorKind.AuthFailed ? ClaudeAuth.Hint : (result.ErrorMessage ?? "Claude could not analyse the timings."));
                 else
                     Answers[answerKey] = new ErrorAnalysisCache(
-                        result,
-                        repo is null ? "Only the timings: no repository is bound, so Claude could not read code." : "The timings, and the code of " + repo + " on its default branch.",
-                        DateTimeOffset.UtcNow, 0,
+                        result, basis, DateTimeOffset.UtcNow, 0,
                         ToolStatus.Describe(tools is not null, startFailure, connections, tools is null ? null : ErrorToolSet.Describe(tools.Calls)));
             }
             catch (Exception ex) when (ex is not OperationCanceledException)
@@ -158,18 +194,28 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
         }
         else
         {
+            var cap = all ? int.MaxValue : Shown;
+            var hidden = Math.Max(0, report.Repeats.Count - Shown) + Math.Max(0, report.Calls.Count - Shown) + Math.Max(0, report.Requests.Count - Shown);
             body = VStack(14,
-                Section("Repeated inside one request", "A loop or a missing batch: the same call made again and again.", report.Repeats.Take(Shown).Select(Repeat)),
-                Section("Slow or heavy calls", "Database queries and other calls, most total time first.", report.Calls.Take(Shown).Select(Call)),
-                Section("Slow endpoints", "Requests whose slowest 5 % take long.", report.Requests.Take(Shown).Select(Request)),
+                Section("Repeated inside one request", "A loop or a missing batch: the same call made again and again.", report.Repeats.Take(cap).Select(Repeat)),
+                Section("Slow or heavy calls", "Database queries and other calls, most total time first.", report.Calls.Take(cap).Select(Call)),
+                Section("Slow endpoints", "Requests whose slowest 5 % take long. \"In calls\" is the time they spent waiting for calls they made themselves.", report.Requests.Take(cap).Select(Request)),
+                hidden == 0 ? null
+                    : Button(all ? "Show fewer" : "Show " + hidden + " more", () => setAll(!all)).SubtleButton().HAlign(HorizontalAlignment.Left)
+                        .AutomationName(all ? "Show fewer rows" : "Show the remaining rows"),
                 report.Problems.Count == 0 ? null : Kit.Muted("Could not read: " + string.Join("; ", report.Problems)).TextWrapping(),
                 claude.IsAvailable
-                    ? Button(running ? "Working…" : answer is null ? "✦ Ask Claude to analyse" : "Analyse again", () => _ = Analyse())
+                    ? Button(running ? "Working…" : answer is null ? "✦ Ask Claude to analyse" : "Analyse again", () => _ = Analyse(false))
                         .AccentButton().IsEnabled(!running).HAlign(HorizontalAlignment.Left)
                         .ToolTip("Claude ranks what costs the most and, when a repository is bound, looks for the code behind it (read only).")
                         .AutomationName("Ask Claude to analyse the slow calls of " + props.App)
                     : null,
-                running ? Parts.Busy("Claude is analysing the timings…") : null,
+                claude.IsAvailable && deepAvailable
+                    ? Button("Analyse with code", () => _ = Analyse(true)).SubtleButton().IsEnabled(!running).HAlign(HorizontalAlignment.Left)
+                        .ToolTip("Checks the deployed commit out in a temporary folder and lets Claude read it (read only). Slower and costs more.")
+                        .AutomationName("Analyse the slow calls with Claude reading the deployed code")
+                    : null,
+                running ? Parts.Busy(stage.Length > 0 ? stage : "Claude is analysing the timings…") : null,
                 analysisError.Length > 0 ? Parts.Banner("No analysis", analysisError, Tone.Danger) : null,
                 running || answer is null ? null : AnswerView(answer, claude.IsDemo),
                 FlexRow(
@@ -228,7 +274,8 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
         VStack(2,
             TextBlock(r.Name).FontSize(13).SemiBold().TextTrimming(TextTrimming.CharacterEllipsis),
             Kit.Muted("p95 " + PerformanceText.Duration(r.P95Ms) + " · p50 " + PerformanceText.Duration(r.P50Ms) + " · "
-                + r.Count.ToString("N0") + " requests · " + PerformanceText.Duration(r.TotalMs) + " in total")).WithKey("request|" + r.Name);
+                + PerformanceText.Count(r.Count, "request") + " · " + PerformanceText.Duration(r.TotalMs) + " in total"
+                + (r.DepMs > 0 ? " · " + PerformanceText.Duration(r.DepMs) + " in calls" : ""))).WithKey("request|" + r.Name);
 
     private static Element Repeat(RepeatedCall r) =>
         VStack(2,

@@ -14,7 +14,9 @@ public static class PerformancePrompts
         + "A call repeated many times in one request is usually a query or HTTP call inside a loop (N+1): say so and name the batched alternative "
         + "(one query with IN or a join, Include, a lookup dictionary built once, caching). A single query with a high p95 is usually a missing index, "
         + "SELECT *, a scan, a large result or a lock: say which fits the text. Query text has its literals replaced with ?; "
-        + "do not ask for them. Say plainly when the evidence is not enough and name what is missing; do not invent code you were not shown. "
+        + "do not ask for them. The URL of an HTTP call usually does not appear in the code in full: the host comes from configuration, so search for a "
+        + "distinctive path segment, a client or interface name, or the configuration key. For an endpoint, compare its total time with the time it spends "
+        + "waiting for calls: a small share means the time is in the application's own code. Say plainly when the evidence is not enough and name what is missing; do not invent code you were not shown. "
         + "Times are durations in the units shown.";
 
     /// <summary>The prompt for the slow calls of one application. <paramref name="repo"/> is the bound repository, or null.</summary>
