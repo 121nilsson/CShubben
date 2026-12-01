@@ -1,4 +1,9 @@
+using System.Globalization;
+using Cshubben.Core.Features.Claude;
 using Cshubben.Core.Features.Errors;
+using Cshubben.Core.Features.Settings;
+using Cshubben.Core.Logic;
+using Cshubben.Core.Shared;
 using Cshubben.Services;
 using Cshubben.Ui.Assist;
 using Microsoft.UI.Reactor;
@@ -11,7 +16,7 @@ namespace Cshubben.Ui.Pages;
 
 /// <param name="Source">Where the timings come from.</param>
 /// <param name="SourceKey">Identifies the source, for the cache.</param>
-sealed record ErrorPerformanceProps(IErrorSource Source, string SourceKey, string App, bool Demo, Action OpenSettings);
+sealed record ErrorPerformanceProps(AppServices Services, ErrorsSettings Errors, IErrorSource Source, string SourceKey, string App, bool Demo, Action OpenSettings);
 
 /// <summary>
 /// Slow calls of one application: database queries and other calls that take long or much time in total, endpoints with a slow tail,
@@ -22,6 +27,9 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
 {
     private const string Mono = "Cascadia Mono, Consolas";
     private const int Shown = 8;
+
+    /// <summary>Answers kept for the session, so closing and opening the card does not lose one that cost money.</summary>
+    private static readonly Dictionary<string, ErrorAnalysisCache> Answers = new(StringComparer.Ordinal);
 
     public override Element Render()
     {
@@ -37,6 +45,82 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
             new object[] { key, open, tick });
 
         var report = Parts.Peek(resource);
+
+        var claude = IntegrationServices.Claude;
+        var answerKey = key + "|answer";
+        Answers.TryGetValue(answerKey, out var answer);
+        var (running, setRunning) = UseState(false, true);
+        var (analysisError, setAnalysisError) = UseState("", true);
+        var (answerTick, setAnswerTick) = UseState(0, true);
+
+        async Task Analyse()
+        {
+            if (report is null) return;
+            setRunning(true);
+            setAnalysisError("");
+            try
+            {
+                var errors = props.Errors;
+                var repo = RepoBindings.RepoFor(errors, props.App);
+                var prompt = PerformancePrompts.Analyze(props.App, report, repo);
+                var request = new ClaudeRequest(prompt.SystemPrompt, prompt.UserPrompt) { Feature = ClaudeFeature.ErrorAnalysis };
+
+                // Lookup tools (code search, files, timings) through this app's loopback server, so every answer is redacted and cut.
+                ErrorToolSet? tools = null;
+                McpToolHost? host = null;
+                string? startFailure = null;
+                var connections = 0;
+                if (!claude.IsDemo)
+                {
+                    var repos = errors.Bindings.Select(b => b.Repo).Concat(errors.Namespaces.Select(n => n.Repo))
+                        .Where(r => !string.IsNullOrEmpty(r)).Distinct(StringComparer.OrdinalIgnoreCase).ToList();
+
+                    // No deployed commit is known here, so code is read at HEAD, the default branch.
+                    var backend = new ErrorToolBackend(
+                        props.Source, props.Services.GitHub?.Rest, props.App, errors.Bindings.Select(b => b.App).ToList(), DateTimeOffset.UtcNow,
+                        repo, repos, null, "HEAD");
+                    tools = new ErrorToolSet(backend);
+                    host = McpToolHost.TryStart(tools, ErrorToolSet.ServerName, ErrorToolSet.QualifiedNames, ErrorToolSet.MaxCalls + 3, out startFailure);
+                    if (host is not null)
+                    {
+                        prompt = PerformancePrompts.WithTools(prompt);
+                        request = new ClaudeRequest(prompt.SystemPrompt, prompt.UserPrompt)
+                        {
+                            Feature = ClaudeFeature.ErrorAnalysis,
+                            Tools = host.Access,
+                            Timeout = ClaudeRequest.ReviewTimeout,
+                        };
+                    }
+                }
+
+                ClaudeResult result;
+                try
+                {
+                    result = await claude.RunAsync(request, CancellationToken.None);
+                }
+                finally
+                {
+                    connections = host?.Connections ?? 0;
+                    host?.Dispose();
+                }
+
+                if (!result.Success)
+                    setAnalysisError(result.Error == ClaudeErrorKind.AuthFailed ? ClaudeAuth.Hint : (result.ErrorMessage ?? "Claude could not analyse the timings."));
+                else
+                    Answers[answerKey] = new ErrorAnalysisCache(
+                        result,
+                        repo is null ? "Only the timings: no repository is bound, so Claude could not read code." : "The timings, and the code of " + repo + " on its default branch.",
+                        DateTimeOffset.UtcNow, 0,
+                        ToolStatus.Describe(tools is not null, startFailure, connections, tools is null ? null : ErrorToolSet.Describe(tools.Calls)));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                setAnalysisError(ex.Message);
+            }
+
+            setRunning(false);
+            setAnswerTick(answerTick + 1);
+        }
 
         // Loki has no timings; the card would only say so, so it is left out once that is known. (Opened state keeps it until then.)
         if (open && report is { Supported: false }) return Empty();
@@ -79,6 +163,15 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
                 Section("Slow or heavy calls", "Database queries and other calls, most total time first.", report.Calls.Take(Shown).Select(Call)),
                 Section("Slow endpoints", "Requests whose slowest 5 % take long.", report.Requests.Take(Shown).Select(Request)),
                 report.Problems.Count == 0 ? null : Kit.Muted("Could not read: " + string.Join("; ", report.Problems)).TextWrapping(),
+                claude.IsAvailable
+                    ? Button(running ? "Working…" : answer is null ? "✦ Ask Claude to analyse" : "Analyse again", () => _ = Analyse())
+                        .AccentButton().IsEnabled(!running).HAlign(HorizontalAlignment.Left)
+                        .ToolTip("Claude ranks what costs the most and, when a repository is bound, looks for the code behind it (read only).")
+                        .AutomationName("Ask Claude to analyse the slow calls of " + props.App)
+                    : null,
+                running ? Parts.Busy("Claude is analysing the timings…") : null,
+                analysisError.Length > 0 ? Parts.Banner("No analysis", analysisError, Tone.Danger) : null,
+                running || answer is null ? null : AnswerView(answer, claude.IsDemo),
                 FlexRow(
                     Button("Copy summary", () => ExternalActions.Copy(PerformanceText.Report(report, props.App))).SubtleButton()
                         .AutomationName("Copy the slow calls of " + props.App),
@@ -87,6 +180,23 @@ sealed class ErrorPerformanceCard : Component<ErrorPerformanceProps>
         }
 
         return Card(VStack(12, head, body));
+    }
+
+    private static Element AnswerView(ErrorAnalysisCache c, bool demo)
+    {
+        var meta = new List<string>();
+        if (c.Result.Model.Length > 0) meta.Add(c.Result.Model);
+        meta.Add(c.Result.Duration.TotalSeconds.ToString("0.#", CultureInfo.InvariantCulture) + " s");
+        if (c.Result.CostUsd > 0) meta.Add("$" + c.Result.CostUsd.ToString("0.000", CultureInfo.InvariantCulture));
+        if (demo) meta.Add("demo answer");
+
+        return VStack(8,
+            Border(Kit.Md(c.Result.Text)).Padding(12).CornerRadius(6).Background(Theme.SubtleFill),
+            Kit.Muted("Based on: " + c.Basis).TextWrapping(),
+            c.Lookups is { } lookups ? Kit.Muted(lookups).TextWrapping() : null,
+            Kit.Muted(string.Join(" · ", meta)),
+            Button("Copy answer", () => ExternalActions.Copy(c.Result.Text)).SubtleButton().HAlign(HorizontalAlignment.Left)
+                .AutomationName("Copy the analysis"));
     }
 
     private static Element? Section(string label, string hint, IEnumerable<Element> rows)

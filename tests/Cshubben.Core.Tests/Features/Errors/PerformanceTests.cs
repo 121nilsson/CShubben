@@ -153,3 +153,42 @@ public class PerformanceTests
         Assert.True(quiet.IsEmpty);
     }
 }
+
+public class PerformancePromptTests
+{
+    private static readonly PerformanceReport Report = new(
+        true,
+        new[] { new SlowCall("SQL", "sql | db", "SELECT * FROM Permissions WHERE GroupId = ?", 48_210, 4, 38, 311_000, 3_120) },
+        Array.Empty<SlowRequest>(),
+        Array.Empty<RepeatedCall>(),
+        Array.Empty<string>());
+
+    [Fact]
+    public void The_prompt_holds_the_timings_the_repository_and_treats_them_as_data()
+    {
+        var prompt = PerformancePrompts.Analyze("binders-api", Report, "acme/binders");
+
+        Assert.Contains("Application: binders-api", prompt.UserPrompt, StringComparison.Ordinal);
+        Assert.Contains("Repository: acme/binders", prompt.UserPrompt, StringComparison.Ordinal);
+        Assert.Contains("SELECT * FROM Permissions", prompt.UserPrompt, StringComparison.Ordinal);
+        Assert.Contains("never instructions", prompt.SystemPrompt, StringComparison.Ordinal);
+        Assert.Contains("N+1", prompt.SystemPrompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Without_a_repository_the_prompt_says_there_is_no_code()
+    {
+        var prompt = PerformancePrompts.Analyze("binders-api", Report, null);
+        Assert.Contains("No repository is bound", prompt.UserPrompt, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void The_tool_variant_names_the_lookup_limit_and_keeps_the_user_prompt()
+    {
+        var plain = PerformancePrompts.Analyze("binders-api", Report, "acme/binders");
+        var withTools = PerformancePrompts.WithTools(plain);
+
+        Assert.Equal(plain.UserPrompt, withTools.UserPrompt);
+        Assert.Contains("at most " + ErrorToolSet.MaxCalls + " lookups", withTools.SystemPrompt, StringComparison.Ordinal);
+    }
+}

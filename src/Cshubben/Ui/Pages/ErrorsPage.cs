@@ -387,7 +387,7 @@ sealed class ErrorsPage : Component<PageContext>
             with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 4 };
 
         var timings = Component<ErrorPerformanceCard, ErrorPerformanceProps>(
-            new ErrorPerformanceProps(source, sourceKey, app.App, demo, ctx.OpenSettings)).WithKey("perf|" + app.App);
+            new ErrorPerformanceProps(ctx.Services, errors, source, sourceKey, app.App, demo, ctx.OpenSettings)).WithKey("perf|" + app.App);
 
         var overview = Card(VStack(12,
             Title(app.App).TextTrimming(TextTrimming.CharacterEllipsis),
