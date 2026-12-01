@@ -143,6 +143,39 @@ public sealed class DemoErrorSource : IErrorSource
         return Task.FromResult(new LastWeekLogs(series, true));
     }
 
+    /// <summary>Made-up timings for two applications: a query that is run in a loop and a slow report query.</summary>
+    public Task<PerformanceReport> LoadPerformanceAsync(string app, CancellationToken cancellationToken = default)
+    {
+        PerformanceReport report = app switch
+        {
+            "binders-api" => new PerformanceReport(
+                true,
+                new[]
+                {
+                    new SlowCall("SQL", "sql-prod | binders", "SELECT * FROM Permissions WHERE GroupId = ?", 48_210, 4, 38, 311_000, 3_120),
+                    new SlowCall("SQL", "sql-prod | binders", "SELECT b.Id, b.Name FROM Binders b JOIN BinderGroups g ON g.BinderId = b.Id WHERE g.OrganizationId = ? ORDER BY b.Name", 2_940, 220, 1_850, 905_000, 2_910),
+                },
+                new[]
+                {
+                    new SlowRequest("GET /api/binders/{id}/documents", 1_780, 310, 2_400, 3_120_000),
+                    new SlowRequest("POST /api/binders/search", 640, 520, 1_300, 540_000),
+                },
+                new[]
+                {
+                    new RepeatedCall("GET /api/binders/{id}/documents", "SQL", "sql-prod | binders", "SELECT * FROM Permissions WHERE GroupId = ?", 3_050, 15.8, 212, 63),
+                },
+                Array.Empty<string>()),
+            "properties-api" => new PerformanceReport(
+                true,
+                new[] { new SlowCall("HTTP", "binders-api", "GET https://binders-api/internal/groups/?", 1_220, 140, 960, 280_000, 1_190) },
+                Array.Empty<SlowRequest>(),
+                Array.Empty<RepeatedCall>(),
+                Array.Empty<string>()),
+            _ => new PerformanceReport(true, Array.Empty<SlowCall>(), Array.Empty<SlowRequest>(), Array.Empty<RepeatedCall>(), Array.Empty<string>()),
+        };
+        return Task.FromResult(report);
+    }
+
     public Task<IReadOnlyList<ErrorGroup>> LoadGroupsAsync(string app, CancellationToken cancellationToken = default)
     {
         var window = ErrorWindow.Default(_clock());

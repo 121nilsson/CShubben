@@ -41,6 +41,10 @@ public interface IErrorToolBackend
 
     Task<IReadOnlyList<LogEntry>> LogLinesAsync(string app, string? pod, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken cancellationToken);
 
+    /// <summary>Slow queries and calls, slow endpoints and repeated calls of an application over the last 24 hours.</summary>
+    Task<PerformanceReport> SlowCallsAsync(string app, CancellationToken cancellationToken) =>
+        Task.FromResult(PerformanceReport.NotSupported);
+
     /// <summary>The file at the commit or branch; null when it is not there or cannot be read.</summary>
     Task<RepoFile?> ReadFileAsync(string repo, string path, string reference, CancellationToken cancellationToken);
 
@@ -115,6 +119,17 @@ public sealed class ErrorToolSet : IMcpToolSet
               "limit":{"type":"integer","description":"At most this many lines, default 60, at most 100."}}}
             """),
         new ToolDefinition(
+            "get_slow_queries",
+            "Where an application spends its time over the last 24 hours, from Application Insights: slow or heavy database queries and other calls "
+            + "(normalised text, count, p50/p95, total time), endpoints with a slow tail, and calls repeated many times inside one request "
+            + "(a query in a loop, N+1). Use it to find what to optimise, then read the code with search_code and get_file.",
+            """
+            {"type":"object","properties":{
+              "app":{"type":"string","description":"The application (default: the one being analysed). Only bound applications can be read."},
+              "section":{"type":"string","enum":["all","queries","requests","repeats"],"description":"all (default), queries (slow calls), requests (slow endpoints) or repeats (calls repeated within one request)."},
+              "limit":{"type":"integer","description":"At most this many rows per list, default 10, at most 15."}}}
+            """),
+        new ToolDefinition(
             "get_file",
             "A source file with line numbers, at the deployed commit, the default branch or another commit. Stack traces often lack the leading src/ folder; try both, or use list_files.",
             """
@@ -172,6 +187,7 @@ public sealed class ErrorToolSet : IMcpToolSet
             (result, summary) = name switch
             {
                 "get_log_lines" => await LogLinesAsync(arguments, cancellationToken).ConfigureAwait(false),
+                "get_slow_queries" => await SlowQueriesAsync(arguments, cancellationToken).ConfigureAwait(false),
                 "get_file" => await FileAsync(arguments, cancellationToken).ConfigureAwait(false),
                 "list_files" => await ListAsync(arguments, cancellationToken).ConfigureAwait(false),
                 "get_diff" => await DiffAsync(arguments, cancellationToken).ConfigureAwait(false),
@@ -256,6 +272,36 @@ public sealed class ErrorToolSet : IMcpToolSet
         level.StartsWith("err", StringComparison.OrdinalIgnoreCase)
         || level.StartsWith("crit", StringComparison.OrdinalIgnoreCase)
         || level.StartsWith("fatal", StringComparison.OrdinalIgnoreCase);
+
+    // ---- get_slow_queries ----
+
+    private async Task<(ToolResult, string)> SlowQueriesAsync(JsonElement args, CancellationToken ct)
+    {
+        var app = Str(args, "app") ?? _backend.App;
+        var allowed = _backend.Apps.FirstOrDefault(a => string.Equals(a, app, StringComparison.OrdinalIgnoreCase));
+        if (allowed is null)
+        {
+            return (Fail("Unknown application '" + Cut(app, 80) + "'. Applications that can be read: " + string.Join(", ", _backend.Apps) + "."), "get_slow_queries");
+        }
+
+        var section = Str(args, "section")?.ToLowerInvariant() switch
+        {
+            "queries" => PerformanceSection.Queries,
+            "requests" => PerformanceSection.Requests,
+            "repeats" => PerformanceSection.Repeats,
+            _ => PerformanceSection.All,
+        };
+        var limit = Int(args, "limit", 10, 1, AzureKql.PerformanceRows);
+
+        var report = await _backend.SlowCallsAsync(allowed, ct).ConfigureAwait(false);
+        var summary = "get_slow_queries " + allowed + (section == PerformanceSection.All ? "" : " " + section.ToString().ToLowerInvariant());
+        if (!report.Supported)
+        {
+            return (Fail("This log source has no timing data. Only Azure Monitor with Application Insights has (tables AppDependencies and AppRequests)."), summary);
+        }
+
+        return (new ToolResult(PerformanceText.Report(report, allowed, section, limit), false), summary);
+    }
 
     // ---- get_file / list_files ----
 
@@ -449,6 +495,7 @@ public sealed class ErrorToolSet : IMcpToolSet
         }
 
         Add("get_log_lines", "log query", "log queries");
+        Add("get_slow_queries", "timing lookup", "timing lookups");
         Add("get_file", "file", "files");
         Add("list_files", "folder listing", "folder listings");
         Add("get_diff", "diff", "diffs");

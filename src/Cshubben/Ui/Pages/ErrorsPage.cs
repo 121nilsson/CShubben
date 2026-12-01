@@ -168,7 +168,7 @@ sealed class ErrorsPage : Component<PageContext>
                 var list = AppList(snapshot, selected, Pick, quietOpen, setQuietOpen);
                 var detail = selected is null
                     ? Card(Kit.Muted("Pick an application."))
-                    : Detail(ctx, errors, snapshot, selected, groups, deploys, Parts.Peek(lastWeek), resolved?.Source.LineLimit ?? GroupSampling.MaxLines, resolved?.Source.IsDemo == true, now, Refresh, expanded, setExpanded, sort, setSort);
+                    : Detail(ctx, errors, resolved.Value.Source, resolved.Value.Key, snapshot, selected, groups, deploys, Parts.Peek(lastWeek), resolved?.Source.LineLimit ?? GroupSampling.MaxLines, resolved?.Source.IsDemo == true, now, Refresh, expanded, setExpanded, sort, setSort);
 
                 if (narrow)
                 {
@@ -300,6 +300,8 @@ sealed class ErrorsPage : Component<PageContext>
     private static Element Detail(
         PageContext ctx,
         ErrorsSettings errors,
+        IErrorSource source,
+        string sourceKey,
         ErrorsSnapshot snapshot,
         AppSpike app,
         AsyncValue<IReadOnlyList<ErrorGroup>> groups,
@@ -384,6 +386,9 @@ sealed class ErrorsPage : Component<PageContext>
                 .SubtleButton().AutomationName("Copy a summary of " + app.App))
             with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 4 };
 
+        var timings = Component<ErrorPerformanceCard, ErrorPerformanceProps>(
+            new ErrorPerformanceProps(ctx.Services, errors, source, sourceKey, app.App, demo, ctx.OpenSettings)).WithKey("perf|" + app.App);
+
         var overview = Card(VStack(12,
             Title(app.App).TextTrimming(TextTrimming.CharacterEllipsis),
             repoLine,
@@ -428,7 +433,7 @@ sealed class ErrorsPage : Component<PageContext>
             list = VStack(8, items.Where(i => i is not null).Select(i => i!).ToArray());
         }
 
-        return VStack(12, overview, list);
+        return VStack(12, overview, timings, list);
     }
 
     /// <summary>"Sort: Most frequent · Last seen · First seen · Trending up". The chosen one is a plain bordered button: blue is kept for selection of an application.</summary>

@@ -51,6 +51,9 @@ sealed class ErrorToolBackend : IErrorToolBackend
         string app, string? pod, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken cancellationToken) =>
         _source.LoadAroundAsync(app, pod ?? "", from, to, limit, cancellationToken);
 
+    public Task<PerformanceReport> SlowCallsAsync(string app, CancellationToken cancellationToken) =>
+        _source.LoadPerformanceAsync(app, cancellationToken);
+
     public async Task<RepoFile?> ReadFileAsync(string repo, string path, string reference, CancellationToken cancellationToken)
     {
         // Build paths lose their leading "src/" in the logs, so the path as given is tried first, then with src/.

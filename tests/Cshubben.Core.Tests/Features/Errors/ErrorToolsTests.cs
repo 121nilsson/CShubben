@@ -37,6 +37,16 @@ internal sealed class FakeToolBackend : IErrorToolBackend
 
     public Exception? Throw { get; set; }
 
+    public PerformanceReport Performance { get; set; } = PerformanceReport.NotSupported;
+
+    public List<string> PerformanceCalls { get; } = new();
+
+    public Task<PerformanceReport> SlowCallsAsync(string app, CancellationToken cancellationToken)
+    {
+        PerformanceCalls.Add(app);
+        return Task.FromResult(Performance);
+    }
+
     public Task<IReadOnlyList<LogEntry>> LogLinesAsync(string app, string? pod, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken cancellationToken)
     {
         if (Throw is not null) throw Throw;
