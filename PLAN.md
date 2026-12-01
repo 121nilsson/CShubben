@@ -112,6 +112,8 @@ Built:
   Tools: `get_log_lines`, `get_file`, `list_files`, `get_diff`, `search_code`; they run with the app's own access so Claude never holds credentials.
   Limits: 12 lookups, 12 000 characters per answer, 60 000 in total; only bound apps and repos; no `..`. The panel lists what Claude looked up, or says why it did not (`ToolStatus`): the tool server could not start (with the reason), Claude Code never connected to it (`McpToolHost.Connections` is 0), or it connected and chose not to look.
 
+- **Slow calls** (Azure Monitor only; `AzureKql.Performance.cs`, `PerformanceText`, `ErrorPerformanceCard`): a collapsed card per application, read on open (three queries: `AppDependencies` by normalised text with p50/p95/total, `AppRequests` by endpoint, and the same call made 10+ times inside one request = loop / N+1). Also the Claude lookup tool `get_slow_queries`. Not verified against a real workspace: whether the MCP tool restricts `table`, and whether the apps send dependency telemetry.
+
 - **Automatic first look** (`ErrorTriage.cs` in Core, `ErrorTriageService`, `ErrorTriageCard`; off by default: `ErrorsSettings.AutoTriage`, a switch in the Errors
   settings card). When `BackgroundWatch` finds a new spike it gathers the same evidence as the page (`ErrorEvidence`, the main error picked by
   `ErrorTriageSelection`: new, then rising, then busiest ongoing), asks Claude (`ClaudeFeature.ErrorTriage`, default haiku/low, no tools, 90 s) for one JSON object
