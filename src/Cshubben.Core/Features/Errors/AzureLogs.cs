@@ -16,7 +16,7 @@ public sealed record AzureLogsQuery(string Workspace, string ResourceGroup, bool
 /// Pure, so the queries and the parsing are tested without a network. The application name is <c>AppRoleName</c>;
 /// errors are <c>AppExceptions</c> plus <c>AppTraces</c> at severity Error (3) or higher (Warning is 2).
 /// </summary>
-public static class AzureKql
+public static partial class AzureKql
 {
     public const string ToolName = "monitor_workspace_log_query";
 
@@ -275,6 +275,36 @@ public sealed class AzureLogsErrorSource : IErrorSource
         var hours = AzureKql.LookbackHours(_clock(), new ErrorWindow(from, to - from, 1));
         var text = await RunAsync("AppTraces", AzureKql.AroundLines(from, to, app, pod, limit), limit, cancellationToken, hours).ConfigureAwait(false);
         return AzureKql.ParseLines(text, app);
+    }
+
+    public async Task<PerformanceReport> LoadPerformanceAsync(string app, CancellationToken cancellationToken = default)
+    {
+        var window = ErrorWindow.Default(_clock());
+        var problems = new List<string>();
+        Exception? first = null;
+
+        // One after the other: each is a separate query through the same connection, and a missing table must not hide the other two.
+        async Task<IReadOnlyList<T>> PartAsync<T>(string label, string table, string kql, Func<string, IReadOnlyList<T>> parse)
+        {
+            try
+            {
+                return parse(await RunAsync(table, kql, AzureKql.PerformanceRows, cancellationToken).ConfigureAwait(false));
+            }
+            catch (Exception ex) when (ex is not OperationCanceledException)
+            {
+                first ??= ex;
+                problems.Add(label + ": " + ex.Message);
+                return Array.Empty<T>();
+            }
+        }
+
+        var calls = await PartAsync("calls", "AppDependencies", AzureKql.SlowCalls(window, app, AzureKql.PerformanceRows), AzureKql.ParseSlowCalls).ConfigureAwait(false);
+        var requests = await PartAsync("requests", "AppRequests", AzureKql.SlowRequests(window, app, AzureKql.PerformanceRows), AzureKql.ParseSlowRequests).ConfigureAwait(false);
+        var repeats = await PartAsync("repeated calls", "AppDependencies", AzureKql.RepeatedCalls(window, app, AzureKql.PerformanceRows), AzureKql.ParseRepeatedCalls).ConfigureAwait(false);
+
+        // When nothing could be read, the page shows the real failure (sign in again, no access) rather than an empty list.
+        if (problems.Count == 3 && first is not null) System.Runtime.ExceptionServices.ExceptionDispatchInfo.Capture(first).Throw();
+        return new PerformanceReport(true, calls, requests, repeats, problems);
     }
 
     /// <summary>A cheap check for the Test connection button: counts the traces of the last hour.</summary>

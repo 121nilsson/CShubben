@@ -1,0 +1,155 @@
+using System.Text.Json;
+using Cshubben.Core.Features.Errors;
+using Xunit;
+
+namespace Cshubben.Core.Tests.Errors;
+
+public class PerformanceTests
+{
+    private static readonly DateTimeOffset Noon = new(2026, 11, 23, 12, 0, 0, TimeSpan.Zero);
+    private static readonly ErrorWindow Window = ErrorWindow.Ending(Noon, TimeSpan.FromMinutes(5), 12);
+
+    private static JsonElement Args(string json) => JsonDocument.Parse(json).RootElement.Clone();
+
+    private static PerformanceReport Sample() => new(
+        true,
+        new[] { new SlowCall("SQL", "sql | db", "SELECT * FROM Permissions WHERE GroupId = ?", 48_210, 4, 38, 311_000, 3_120) },
+        new[] { new SlowRequest("GET /api/binders/{id}", 1_780, 310, 2_400, 3_120_000) },
+        new[] { new RepeatedCall("GET /api/binders/{id}", "SQL", "sql | db", "SELECT * FROM Permissions WHERE GroupId = ?", 3_050, 15.8, 212, 63) },
+        Array.Empty<string>());
+
+    [Fact]
+    public void The_queries_read_the_dependency_and_request_tables_of_one_app_in_the_window()
+    {
+        var calls = AzureKql.SlowCalls(Window, "binders-api", 15);
+        Assert.StartsWith("AppDependencies | where TimeGenerated >= datetime(2026-11-23T11:00:00.0000000Z)", calls, StringComparison.Ordinal);
+        Assert.Contains("TimeGenerated < datetime(2026-11-23T12:00:00.0000000Z)", calls, StringComparison.Ordinal);
+        Assert.Contains("AppRoleName == \"binders-api\"", calls, StringComparison.Ordinal);
+        Assert.Contains("percentile(DurationMs, 95)", calls, StringComparison.Ordinal);
+        Assert.Contains("replace_regex", calls, StringComparison.Ordinal);
+        Assert.EndsWith("| top 15 by Total desc", calls, StringComparison.Ordinal);
+
+        var requests = AzureKql.SlowRequests(Window, "binders-api", 15);
+        Assert.StartsWith("AppRequests | where", requests, StringComparison.Ordinal);
+        Assert.Contains("by Name", requests, StringComparison.Ordinal);
+
+        var repeats = AzureKql.RepeatedCalls(Window, "binders-api", 15);
+        Assert.Contains("by OperationId, OperationName, Type, Target, Text", repeats, StringComparison.Ordinal);
+        Assert.Contains("Calls >= 10", repeats, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void A_hostile_app_name_stays_inside_its_quotes_and_the_row_cap_is_bounded()
+    {
+        var kql = AzureKql.SlowCalls(Window, "x\" or 1==1 //", 100_000);
+        Assert.Contains("AppRoleName == \"x\\\" or 1==1 //\"", kql, StringComparison.Ordinal);
+        Assert.EndsWith("| top 100 by Total desc", kql, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void Rows_are_read_with_numbers_as_text_or_as_numbers()
+    {
+        var json = "{\"status\":200,\"message\":\"Success\",\"results\":["
+            + "{\"Type\":\"SQL\",\"Target\":\"sql | db\",\"Text\":\"SELECT ?\",\"Count\":\"12\",\"P50\":\"3.5\",\"P95\":950.2,\"Total\":\"41000\",\"Requests\":4},"
+            + "{\"Type\":\"SQL\",\"Target\":\"x\",\"Text\":\"\",\"Count\":1}]}";
+        var calls = AzureKql.ParseSlowCalls(json);
+
+        var call = Assert.Single(calls);
+        Assert.Equal(("SQL", "sql | db", "SELECT ?", 12, 4), (call.Type, call.Target, call.Text, call.Count, call.Requests));
+        Assert.Equal(950.2, call.P95Ms, 3);
+        Assert.Equal(41_000, call.TotalMs);
+
+        var requests = AzureKql.ParseSlowRequests("[{\"Name\":\"GET /a\",\"Count\":\"9\",\"P50\":10,\"P95\":700,\"Total\":6000},{\"Name\":\" \"}]");
+        Assert.Equal("GET /a", Assert.Single(requests).Name);
+
+        var repeats = AzureKql.ParseRepeatedCalls(
+            "[{\"OperationName\":\"GET /a\",\"Type\":\"SQL\",\"Target\":\"t\",\"Text\":\"SELECT ?\",\"Requests\":\"30\",\"AvgCalls\":14.5,\"MaxCalls\":90,\"AvgMs\":220}]");
+        var repeat = Assert.Single(repeats);
+        Assert.Equal((30, 14.5, 90, 220.0), (repeat.Requests, repeat.AvgCalls, repeat.MaxCalls, repeat.AvgMs));
+    }
+
+    [Fact]
+    public void A_service_failure_is_an_exception_not_an_empty_list()
+    {
+        Assert.Throws<LogsHttpException>(() => AzureKql.ParseSlowCalls("{\"status\":404,\"message\":\"Table not found\"}"));
+    }
+
+    [Theory]
+    [InlineData(4, "4 ms")]
+    [InlineData(950, "950 ms")]
+    [InlineData(1_900, "1.9 s")]
+    [InlineData(311_000, "5.2 min")]
+    public void Durations_are_short_and_readable(double ms, string expected) => Assert.Equal(expected, PerformanceText.Duration(ms));
+
+    [Fact]
+    public void The_text_names_all_three_kinds_and_redacts_what_slipped_through()
+    {
+        var report = Sample() with
+        {
+            Calls = new[] { new SlowCall("SQL", "sql", "SELECT * FROM Users WHERE Email = 'anna@example.com'", 10, 1, 2, 3, 1) },
+        };
+        var text = PerformanceText.Report(report, "binders-api");
+
+        Assert.Contains("Slow or heavy calls", text, StringComparison.Ordinal);
+        Assert.Contains("Endpoints with a slow tail", text, StringComparison.Ordinal);
+        Assert.Contains("a loop or a missing batch", text, StringComparison.Ordinal);
+        Assert.Contains("about 16 times per request (worst 212)", text, StringComparison.Ordinal);
+        Assert.DoesNotContain("anna@example.com", text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public void One_section_can_be_asked_for_and_an_empty_report_says_so()
+    {
+        var only = PerformanceText.Report(Sample(), "binders-api", PerformanceSection.Requests);
+        Assert.Contains("Endpoints with a slow tail", only, StringComparison.Ordinal);
+        Assert.DoesNotContain("Slow or heavy calls", only, StringComparison.Ordinal);
+
+        var empty = new PerformanceReport(true, Array.Empty<SlowCall>(), Array.Empty<SlowRequest>(), Array.Empty<RepeatedCall>(), Array.Empty<string>());
+        Assert.True(empty.IsEmpty);
+        Assert.Contains("Nothing slow found", PerformanceText.Report(empty, "binders-api"), StringComparison.Ordinal);
+        Assert.Contains("no timing data", PerformanceText.Report(PerformanceReport.NotSupported, "binders-api"), StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_tool_returns_the_report_of_a_bound_application()
+    {
+        var backend = new FakeToolBackend { Performance = Sample() };
+        var tools = new ErrorToolSet(backend);
+
+        var result = await tools.CallAsync("get_slow_queries", Args("{\"section\":\"repeats\"}"), default);
+
+        Assert.False(result.IsError);
+        Assert.Contains("a loop or a missing batch", result.Text, StringComparison.Ordinal);
+        Assert.DoesNotContain("Endpoints with a slow tail", result.Text, StringComparison.Ordinal);
+        Assert.Equal(new[] { "binders-api" }, backend.PerformanceCalls);
+        Assert.Equal("1 timing lookup", ErrorToolSet.Describe(tools.Calls)!.Replace("Claude also looked things up: ", "").TrimEnd('.'));
+    }
+
+    [Fact]
+    public async Task The_tool_refuses_an_unbound_application_and_a_source_without_timings()
+    {
+        var backend = new FakeToolBackend();
+        var tools = new ErrorToolSet(backend);
+
+        var unknown = await tools.CallAsync("get_slow_queries", Args("{\"app\":\"secret-api\"}"), default);
+        Assert.True(unknown.IsError);
+        Assert.Empty(backend.PerformanceCalls);
+
+        var none = await tools.CallAsync("get_slow_queries", Args("{}"), default);
+        Assert.True(none.IsError);
+        Assert.Contains("no timing data", none.Text, StringComparison.Ordinal);
+    }
+
+    [Fact]
+    public async Task The_demo_source_has_timings_for_its_spiking_app_and_a_quiet_answer_for_others()
+    {
+        var demo = new DemoErrorSource(() => Noon);
+        var busy = await demo.LoadPerformanceAsync("binders-api");
+        Assert.True(busy.Supported);
+        Assert.NotEmpty(busy.Repeats);
+
+        var quiet = await demo.LoadPerformanceAsync("contracts-api");
+        Assert.True(quiet.Supported);
+        Assert.True(quiet.IsEmpty);
+    }
+}

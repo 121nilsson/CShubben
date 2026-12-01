@@ -32,6 +32,13 @@ public interface IErrorSource
     Task<IReadOnlyList<LogEntry>> LoadAroundAsync(
         string app, string pod, DateTimeOffset from, DateTimeOffset to, int limit, CancellationToken cancellationToken = default) =>
         Task.FromResult<IReadOnlyList<LogEntry>>(Array.Empty<LogEntry>());
+
+    /// <summary>
+    /// Slow database queries and other calls, slow endpoints and calls repeated inside one request, for the last 24 hours. A source
+    /// without timing data (Loki) returns <see cref="PerformanceReport.NotSupported"/>.
+    /// </summary>
+    Task<PerformanceReport> LoadPerformanceAsync(string app, CancellationToken cancellationToken = default) =>
+        Task.FromResult(PerformanceReport.NotSupported);
 }
 
 /// <summary>What to read from Grafana. The caller builds it from the settings (this slice does not know about settings).</summary>
