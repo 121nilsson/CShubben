@@ -27,6 +27,9 @@ public class PerformanceTests
         Assert.Contains("AppRoleName == \"binders-api\"", calls, StringComparison.Ordinal);
         Assert.Contains("percentile(DurationMs, 95)", calls, StringComparison.Ordinal);
         Assert.Contains("replace_regex", calls, StringComparison.Ordinal);
+        Assert.Contains("Type = DependencyType", calls, StringComparison.Ordinal);
+        Assert.DoesNotContain("
+", calls, StringComparison.Ordinal);
         Assert.EndsWith("| top 15 by Total desc", calls, StringComparison.Ordinal);
 
         var requests = AzureKql.SlowRequests(Window, "binders-api", 15);
@@ -34,8 +37,9 @@ public class PerformanceTests
         Assert.Contains("by Name", requests, StringComparison.Ordinal);
 
         var repeats = AzureKql.RepeatedCalls(Window, "binders-api", 15);
-        Assert.Contains("by OperationId, OperationName, Type, Target, Text", repeats, StringComparison.Ordinal);
+        Assert.Contains("by OperationId, OperationName, Type = DependencyType, Target, Text", repeats, StringComparison.Ordinal);
         Assert.Contains("Calls >= 10", repeats, StringComparison.Ordinal);
+        Assert.Contains("join kind=leftouter (AppRequests", repeats, StringComparison.Ordinal);
     }
 
     [Fact]
@@ -63,7 +67,7 @@ public class PerformanceTests
         Assert.Equal("GET /a", Assert.Single(requests).Name);
 
         var repeats = AzureKql.ParseRepeatedCalls(
-            "[{\"OperationName\":\"GET /a\",\"Type\":\"SQL\",\"Target\":\"t\",\"Text\":\"SELECT ?\",\"Requests\":\"30\",\"AvgCalls\":14.5,\"MaxCalls\":90,\"AvgMs\":220}]");
+            "[{\"Request\":\"GET /a\",\"Type\":\"SQL\",\"Target\":\"t\",\"Text\":\"SELECT ?\",\"Requests\":\"30\",\"AvgCalls\":14.5,\"MaxCalls\":90,\"AvgMs\":220}]");
         var repeat = Assert.Single(repeats);
         Assert.Equal((30, 14.5, 90, 220.0), (repeat.Requests, repeat.AvgCalls, repeat.MaxCalls, repeat.AvgMs));
     }
@@ -191,4 +195,12 @@ public class PerformancePromptTests
         Assert.Equal(plain.UserPrompt, withTools.UserPrompt);
         Assert.Contains("at most " + ErrorToolSet.MaxCalls + " lookups", withTools.SystemPrompt, StringComparison.Ordinal);
     }
+}
+
+public class PerformanceTextTests
+{
+    [Theory]
+    [InlineData(1, "call", "1 call")]
+    [InlineData(1152, "call", "1,152 calls")]
+    public void Counts_use_the_singular_for_one(double n, string noun, string expected) => Assert.Equal(expected, PerformanceText.Count(n, noun));
 }

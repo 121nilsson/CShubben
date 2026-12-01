@@ -28,6 +28,9 @@ public static class PerformanceText
 
     private static string N(double n) => n.ToString("N0", CultureInfo.InvariantCulture);
 
+    /// <summary>"1 call", "12 calls".</summary>
+    public static string Count(double n, string noun) => N(n) + " " + noun + (Math.Round(n) == 1 ? "" : "s");
+
     /// <summary>One line that says what a call is: "SQL · server/db".</summary>
     public static string Kind(string type, string target) =>
         string.IsNullOrWhiteSpace(target) ? (type.Length == 0 ? "call" : type) : (type.Length == 0 ? target : type + " · " + target);
@@ -54,8 +57,8 @@ public static class PerformanceText
                 sb.Append("\nSlow or heavy calls (database queries and other dependencies), most total time first:\n");
                 foreach (var c in report.Calls.Take(rows))
                 {
-                    sb.Append("- ").Append(Kind(c.Type, c.Target)).Append(": ").Append(N(c.Count)).Append(" calls in ").Append(N(c.Requests))
-                        .Append(" requests, p50 ").Append(Duration(c.P50Ms)).Append(", p95 ").Append(Duration(c.P95Ms))
+                    sb.Append("- ").Append(Kind(c.Type, c.Target)).Append(": ").Append(Count(c.Count, "call")).Append(" in ").Append(Count(c.Requests, "request"))
+                        .Append(", p50 ").Append(Duration(c.P50Ms)).Append(", p95 ").Append(Duration(c.P95Ms))
                         .Append(", ").Append(Duration(c.TotalMs)).Append(" in total\n    ").Append(Query(c.Text)).Append('\n');
                 }
             }
@@ -69,7 +72,7 @@ public static class PerformanceText
                 sb.Append("\nEndpoints with a slow tail (p95 of at least ").Append(Duration(AzureKql.SlowRequestMs)).Append("), slowest first:\n");
                 foreach (var r in report.Requests.Take(rows))
                 {
-                    sb.Append("- ").Append(ToolArgs.Cut(r.Name, 160)).Append(": ").Append(N(r.Count)).Append(" requests, p50 ").Append(Duration(r.P50Ms))
+                    sb.Append("- ").Append(ToolArgs.Cut(r.Name, 160)).Append(": ").Append(Count(r.Count, "request")).Append(", p50 ").Append(Duration(r.P50Ms))
                         .Append(", p95 ").Append(Duration(r.P95Ms)).Append(", ").Append(Duration(r.TotalMs)).Append(" in total\n");
                 }
             }

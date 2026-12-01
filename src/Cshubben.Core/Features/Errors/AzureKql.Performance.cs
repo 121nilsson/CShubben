@@ -21,9 +21,16 @@ public static partial class AzureKql
     /// <summary>The most rows of each list.</summary>
     public const int PerformanceRows = 15;
 
-    // The call text with string and number literals replaced by "?", so the same query with other values is one row.
-    private const string Normalised =
-        "replace_regex(replace_regex(substring(tostring(Data), 0, 400), @\"'[^']*'\", \"?\"), @\"\\b\\d+\\b\", \"?\")";
+    // The call text with GUIDs, ports, string literals and numbers replaced, so the same call with other values is one row.
+    // (The Type column of a workspace table is the table name; the kind of call is DependencyType.)
+    private const string Normalised = """
+        replace_regex(replace_regex(replace_regex(replace_regex(replace_regex(substring(tostring(Data), 0, 400),
+        @"[0-9a-fA-F]{8}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{4}-[0-9a-fA-F]{12}", "{id}"),
+        @"(//[^/:]+):\d+", @"\1"),
+        @"'[^']*'", "?"),
+        @"\b\d+\b", "?"),
+        @"\s+", " ")
+        """;
 
     private static string Scope(string table, ErrorWindow window, string app) =>
         table + " | where TimeGenerated >= " + Time(window.Start) + " and TimeGenerated < " + Time(window.End)
@@ -34,9 +41,9 @@ public static partial class AzureKql
     /// <summary>Outgoing calls (database, HTTP) grouped by kind, the ones that cost the most time first.</summary>
     public static string SlowCalls(ErrorWindow window, string app, int limit) =>
         Scope("AppDependencies", window, app)
-        + " | extend Text = " + Normalised
+        + " | extend Text = " + Normalised.ReplaceLineEndings("")
         + " | summarize Count = count(), P50 = percentile(DurationMs, 50), P95 = percentile(DurationMs, 95), Total = sum(DurationMs), Requests = dcount(OperationId)"
-        + " by Type, Target, Text"
+        + " by Type = DependencyType, Target, Text"
         + " | where P95 >= " + SlowCallMs.ToString(CultureInfo.InvariantCulture) + " or Total >= " + HeavyTotalMs.ToString(CultureInfo.InvariantCulture)
         + " | top " + RowCap(limit) + " by Total desc";
 
@@ -47,13 +54,18 @@ public static partial class AzureKql
         + " | where Count >= 5 and P95 >= " + SlowRequestMs.ToString(CultureInfo.InvariantCulture)
         + " | top " + RowCap(limit) + " by P95 desc";
 
-    /// <summary>The same call made <see cref="RepeatThreshold"/> times or more in one request, the ones that cost the most time first.</summary>
+    /// <summary>
+    /// The same call made <see cref="RepeatThreshold"/> times or more in one request, the ones that cost the most time first.
+    /// The request is named from <c>AppRequests</c>, because dependencies of a background job (Service Bus) have no operation name.
+    /// </summary>
     public static string RepeatedCalls(ErrorWindow window, string app, int limit) =>
         Scope("AppDependencies", window, app)
-        + " | extend Text = " + Normalised
-        + " | summarize Calls = count(), Ms = sum(DurationMs) by OperationId, OperationName, Type, Target, Text"
+        + " | extend Text = " + Normalised.ReplaceLineEndings("")
+        + " | summarize Calls = count(), Ms = sum(DurationMs) by OperationId, OperationName, Type = DependencyType, Target, Text"
         + " | where Calls >= " + RepeatThreshold.ToString(CultureInfo.InvariantCulture)
-        + " | summarize Requests = count(), AvgCalls = avg(Calls), MaxCalls = max(Calls), AvgMs = avg(Ms), Total = sum(Ms) by OperationName, Type, Target, Text"
+        + " | join kind=leftouter (" + Scope("AppRequests", window, app) + " | project OperationId, RequestName = Name) on OperationId"
+        + " | extend Request = coalesce(RequestName, OperationName)"
+        + " | summarize Requests = count(), AvgCalls = avg(Calls), MaxCalls = max(Calls), AvgMs = avg(Ms), Total = sum(Ms) by Request, Type, Target, Text"
         + " | top " + RowCap(limit) + " by Total desc";
 
     public static IReadOnlyList<SlowCall> ParseSlowCalls(string text)
@@ -92,7 +104,7 @@ public static partial class AzureKql
             var query = Str(row, "Text");
             if (string.IsNullOrWhiteSpace(query)) continue;
             list.Add(new RepeatedCall(
-                Str(row, "OperationName") ?? "", Str(row, "Type") ?? "", Str(row, "Target") ?? "", query.Trim(),
+                Str(row, "Request") ?? "", Str(row, "Type") ?? "", Str(row, "Target") ?? "", query.Trim(),
                 Whole(row, "Requests"), Num(row, "AvgCalls"), Whole(row, "MaxCalls"), Num(row, "AvgMs")));
         }
 
