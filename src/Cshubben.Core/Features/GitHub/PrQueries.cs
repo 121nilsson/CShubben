@@ -9,7 +9,7 @@ public sealed record TitleAlias(string Alias, string Repo, int Number);
 
 public sealed record TitlesQuery(string Query, IReadOnlyList<TitleAlias> Aliases);
 
-public sealed record PrTitle(string Repo, int Number, string Title, bool Merged = false);
+public sealed record PrTitle(string Repo, int Number, string Title);
 
 /// <summary>
 /// GraphQL documents and request builders (pure, no network).
@@ -126,22 +126,21 @@ public static class PrQueries
             var alias = "p" + aliases.Count.ToString(CultureInfo.InvariantCulture);
             sb.Append(alias).Append(": repository(owner: \"").Append(owner).Append("\", name: \"").Append(name)
                 .Append("\") { issueOrPullRequest(number: ").Append(number.ToString(CultureInfo.InvariantCulture))
-                .Append(") { ... on PullRequest { title merged } ... on Issue { title } } }\n");
+                .Append(") { ... on PullRequest { title } ... on Issue { title } } }\n");
             aliases.Add(new TitleAlias(alias, repo, number));
         }
         sb.Append('}');
         return new TitlesQuery(sb.ToString(), aliases);
     }
 
-    /// <summary>Reads the answer of a titles query (title and, for pull requests, whether merged). Missing or deleted items are skipped.</summary>
+    /// <summary>Reads the answer of a titles query. Missing or deleted items are skipped.</summary>
     public static List<PrTitle> ParseTitles(JsonElement data, IReadOnlyList<TitleAlias> aliases)
     {
         var result = new List<PrTitle>();
         foreach (var a in aliases)
         {
-            var node = J.At(data, a.Alias, "issueOrPullRequest");
-            var title = J.StrOrNull(node, "title");
-            if (!string.IsNullOrEmpty(title)) result.Add(new PrTitle(a.Repo, a.Number, title, J.Bool(node, "merged")));
+            var title = J.StrOrNull(data, a.Alias, "issueOrPullRequest", "title");
+            if (!string.IsNullOrEmpty(title)) result.Add(new PrTitle(a.Repo, a.Number, title));
         }
         return result;
     }

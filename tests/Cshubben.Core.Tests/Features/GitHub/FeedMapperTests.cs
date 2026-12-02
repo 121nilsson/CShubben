@@ -105,12 +105,17 @@ public class FeedMapperTests
     }
 
     [Fact]
-    public void Trimmed_close_payload_is_an_unconfirmed_merge()
+    public void Merged_action_from_the_trimmed_events_api_is_a_merge()
     {
-        var item = Map(Fixtures.Event("PullRequestEvent",
-            "{\"action\":\"closed\",\"number\":5,\"pull_request\":{\"id\":1,\"number\":5,\"url\":\"u\"}}"))!;
-        Assert.Equal(FeedKind.Merged, item.Kind);
-        Assert.Equal(FeedMapper.UnconfirmedMerge, item.Detail);
+        // Shape of a real event from the REST events API (Dec 2026).
+        var merged = Map(Fixtures.Event("PullRequestEvent",
+            "{\"action\":\"merged\",\"number\":699,\"pull_request\":{\"id\":1,\"number\":699,\"url\":\"u\",\"head\":{},\"base\":{}}}"))!;
+        var closed = Map(Fixtures.Event("PullRequestEvent",
+            "{\"action\":\"closed\",\"number\":697,\"pull_request\":{\"id\":2,\"number\":697,\"url\":\"u\",\"head\":{},\"base\":{}}}"));
+        Assert.Equal(FeedKind.Merged, merged.Kind);
+        Assert.Equal(699, merged.Number);
+        Assert.Null(merged.Title);
+        Assert.Null(closed);
     }
 
     [Fact]
