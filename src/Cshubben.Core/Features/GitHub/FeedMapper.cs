@@ -7,6 +7,12 @@ namespace Cshubben.Core.Features.GitHub;
 /// <summary>Pure mapping of one REST repo event to a <see cref="FeedItem"/>, with the noise filter built in.</summary>
 public static class FeedMapper
 {
+    /// <summary>
+    /// Detail of a Merged item from a closed event whose payload does not say whether it was merged.
+    /// GitHubFeed looks such items up and drops them unless the pull request is merged.
+    /// </summary>
+    public const string UnconfirmedMerge = "\u0000unconfirmed-merge";
+
     private sealed record Parsed(FeedKind Kind, int Number, string? Title, string Detail, string? PrAuthor, string? Reviewer);
 
     /// <summary>
@@ -105,9 +111,11 @@ public static class FeedMapper
             case "opened":
                 return new Parsed(FeedKind.Opened, number.Value, title, string.Empty, author, null);
             case "closed":
-                // The REST events API sends a trimmed pull_request without "merged"; merged_at is the reliable signal.
                 if (J.Bool(pr, "merged") || J.StrOrNull(pr, "merged_at") is not null) return new Parsed(FeedKind.Merged, number.Value, title, string.Empty, author, null);
-                return null;
+                // The payload says it was not merged.
+                if (J.Has(pr, "merged") || J.Has(pr, "merged_at")) return null;
+                // The REST events API now sends a trimmed pull_request with neither field: GitHubFeed confirms it with a lookup.
+                return new Parsed(FeedKind.Merged, number.Value, title, UnconfirmedMerge, author, null);
             case "review_requested":
                 var reviewer = J.StrOrNull(payload, "requested_reviewer", "login");
                 var detail = reviewer ?? J.Str(payload, "requested_team", "name");

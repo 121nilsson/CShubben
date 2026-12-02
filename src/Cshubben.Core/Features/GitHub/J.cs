@@ -15,6 +15,10 @@ internal static class J
         return v;
     }
 
+    /// <summary>True when the object has the property, even if its value is null.</summary>
+    public static bool Has(JsonElement? e, string name) =>
+        e is { ValueKind: JsonValueKind.Object } obj && obj.TryGetProperty(name, out _);
+
     public static JsonElement? At(JsonElement? e, params string[] path)
     {
         var cur = e;
