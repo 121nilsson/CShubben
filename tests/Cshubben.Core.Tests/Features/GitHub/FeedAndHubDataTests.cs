@@ -115,6 +115,47 @@ public class FeedAndHubDataTests
         Assert.DoesNotContain(handler.Requests, r => r.Url.EndsWith("/graphql"));
     }
 
+    private static string TrimmedCloses() => "[" + string.Join(",",
+        Fixtures.Event("PullRequestEvent", "{\"action\":\"closed\",\"number\":3,\"pull_request\":{\"number\":3}}", id: "c3"),
+        Fixtures.Event("PullRequestEvent", "{\"action\":\"closed\",\"number\":4,\"pull_request\":{\"number\":4}}", id: "c4")) + "]";
+
+    [Fact]
+    public async Task Trimmed_closes_are_looked_up_kept_only_when_merged_and_cached()
+    {
+        var handler = new FakeHandler(r => r.Url.Contains("/events")
+            ? FakeHandler.Ok(TrimmedCloses())
+            : FakeHandler.Ok("{\"data\":{"
+                + "\"p0\":{\"issueOrPullRequest\":{\"title\":\"Merged one\",\"merged\":true}},"
+                + "\"p1\":{\"issueOrPullRequest\":{\"title\":\"Closed one\",\"merged\":false}}}}"));
+        var feed = Feed(handler);
+
+        var first = await feed.FetchAsync(new[] { "acme/api" }, "alex", new HashSet<string>());
+        var second = await feed.FetchAsync(new[] { "acme/api" }, "alex", new HashSet<string>());
+
+        var merged = Assert.Single(first.Items);
+        Assert.Equal(FeedKind.Merged, merged.Kind);
+        Assert.Equal(3, merged.Number);
+        Assert.Equal("Merged one", merged.Title);
+        Assert.Equal(string.Empty, merged.Detail);
+        Assert.Contains("title merged", handler.Requests.First(r => r.Url.EndsWith("/graphql")).Query);
+        Assert.Single(second.Items);
+        Assert.Equal(1, handler.Requests.Count(r => r.Url.EndsWith("/graphql")));
+    }
+
+    [Fact]
+    public async Task Trimmed_close_is_left_out_when_the_lookup_fails()
+    {
+        var handler = new FakeHandler(r => r.Url.Contains("/events")
+            ? FakeHandler.Ok(TrimmedCloses())
+            : FakeHandler.Status(HttpStatusCode.InternalServerError));
+        var feed = Feed(handler);
+
+        var result = await feed.FetchAsync(new[] { "acme/api" }, "alex", new HashSet<string>());
+
+        Assert.Empty(result.Items);
+        Assert.NotEmpty(result.Errors);
+    }
+
     private static HttpResponseMessage Route(Recorded r, bool feedFails)
     {
         if (r.Url.Contains("/events"))

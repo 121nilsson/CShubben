@@ -105,6 +105,15 @@ public class FeedMapperTests
     }
 
     [Fact]
+    public void Trimmed_close_payload_is_an_unconfirmed_merge()
+    {
+        var item = Map(Fixtures.Event("PullRequestEvent",
+            "{\"action\":\"closed\",\"number\":5,\"pull_request\":{\"id\":1,\"number\":5,\"url\":\"u\"}}"))!;
+        Assert.Equal(FeedKind.Merged, item.Kind);
+        Assert.Equal(FeedMapper.UnconfirmedMerge, item.Detail);
+    }
+
+    [Fact]
     public void Opened_pr_has_title_when_the_payload_has_one_and_null_when_not()
     {
         var withTitle = Map(Fixtures.Event("PullRequestEvent", "{\"action\":\"opened\",\"number\":3,\"pull_request\":{\"number\":3,\"title\":\"Hello\"}}"))!;

@@ -24,6 +24,11 @@ public sealed class GitHubFeed
     private readonly ConcurrentDictionary<string, string> _etags = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, JsonElement> _events = new(StringComparer.Ordinal);
     private readonly ConcurrentDictionary<string, string> _titles = new(StringComparer.Ordinal);
+    // Per close event id: whether that close was a merge. Final once known, so it is never looked up again.
+    private readonly ConcurrentDictionary<string, bool> _closeMerged = new(StringComparer.Ordinal);
+
+    private static bool IsUnconfirmedMerge(FeedItem item) =>
+        item.Kind == FeedKind.Merged && item.Number is not null && item.Detail == FeedMapper.UnconfirmedMerge;
 
     public GitHubFeed(GitHubRest rest, GitHubGraphQl gql, int maxParallel = DefaultMaxParallel)
     {
@@ -121,14 +126,18 @@ public sealed class GitHubFeed
     {
         var wanted = new List<(string Repo, int Number)>();
         var seen = new HashSet<string>(StringComparer.Ordinal);
+        var mergedNow = new HashSet<string>(StringComparer.Ordinal);
         foreach (var item in items)
         {
-            if (item.Title is not null || item.Number is null) continue;
+            if (item.Number is null) continue;
             var key = GitHubNames.PrKey(item.Repo, item.Number.Value);
-            if (_titles.ContainsKey(key) || !seen.Add(key)) continue;
+            var needsTitle = item.Title is null && !_titles.ContainsKey(key);
+            var needsMerge = IsUnconfirmedMerge(item) && !_closeMerged.ContainsKey(item.Id);
+            if ((!needsTitle && !needsMerge) || !seen.Add(key)) continue;
             wanted.Add((item.Repo, item.Number.Value));
         }
 
+        var resolved = new HashSet<string>(StringComparer.Ordinal);
         foreach (var chunk in wanted.Chunk(TitleChunkSize))
         {
             var titlesQuery = PrQueries.BuildTitlesQuery(chunk);
@@ -138,8 +147,12 @@ public sealed class GitHubFeed
                 var data = await _gql.QueryAsync(titlesQuery.Query, null, true, ct).ConfigureAwait(false);
                 foreach (var t in PrQueries.ParseTitles(data, titlesQuery.Aliases))
                 {
-                    _titles[GitHubNames.PrKey(t.Repo, t.Number)] = t.Title;
+                    var key = GitHubNames.PrKey(t.Repo, t.Number);
+                    _titles[key] = t.Title;
+                    if (t.Merged) mergedNow.Add(key);
                 }
+                // Every PR asked about in this chunk is now known: merged or not.
+                foreach (var a in titlesQuery.Aliases) resolved.Add(GitHubNames.PrKey(a.Repo, a.Number));
             }
             catch (Exception ex) when (Recoverable.Is(ex, ct))
             {
@@ -148,8 +161,18 @@ public sealed class GitHubFeed
         }
 
         var result = new List<FeedItem>(items.Count);
-        foreach (var item in items)
+        foreach (var raw in items)
         {
+            var item = raw;
+            if (IsUnconfirmedMerge(item))
+            {
+                var key = GitHubNames.PrKey(item.Repo, item.Number!.Value);
+                if (resolved.Contains(key)) _closeMerged[item.Id] = mergedNow.Contains(key);
+                // Closed without merge, or not known (lookup failed): leave it out rather than claim a merge.
+                if (!_closeMerged.TryGetValue(item.Id, out var merged) || !merged) continue;
+                item = item with { Detail = string.Empty };
+            }
+
             if (item.Title is null && item.Number is not null
                 && _titles.TryGetValue(GitHubNames.PrKey(item.Repo, item.Number.Value), out var title))
             {
