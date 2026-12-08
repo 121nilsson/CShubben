@@ -325,7 +325,7 @@ sealed class SettingsPage : Component<PageContext>
         var refreshIndex = Math.Max(0, Array.IndexOf(RefreshChoices, settings.RefreshSeconds));
         var notesDefault = string.IsNullOrWhiteSpace(settings.NotesDirectory);
         var dataCard = Kit.SettingsCard("Data",
-            "Where Cshubben keeps things on this computer, and how often it refreshes while the window is active.",
+            "Where Cshubben keeps things on this computer, and how often it refreshes while the window is in front. In the background it keeps refreshing every few minutes so notifications still arrive.",
             Row("Refresh", ComboBox(RefreshLabels, refreshIndex, i =>
             {
                 var next = i >= 0 && i < RefreshChoices.Length ? RefreshChoices[i] : AppSettings.DefaultRefreshSeconds;
