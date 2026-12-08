@@ -106,7 +106,8 @@ sealed class AppRoot : Component
             return () => { };
         }, Array.Empty<object>());
 
-        // Background refresh while the window is active, and a slow tick so "Updated 2 min ago" stays true.
+        // Periodic refresh, also while the window is unfocused, minimized or in the tray (more slowly), so notifications keep
+        // arriving; plus a slow tick so "Updated 2 min ago" stays true.
         UseEffect(() =>
         {
             var cts = new CancellationTokenSource();
@@ -120,12 +121,12 @@ sealed class AppRoot : Component
                     {
                         elapsed += TickSeconds;
                         setNow(MinuteOf(DateTimeOffset.UtcNow));
-                        if (elapsed >= intervalSeconds.Current)
+                        var notificationsOn = services.Settings.Notifications && NotificationsHub.Prefs.Enabled;
+                        if (RefreshPolicy.IsDue(elapsed, intervalSeconds.Current, windowActive.Current, notificationsOn))
                         {
-                            elapsed = 0;
-                            if (windowActive.Current && !services.ForcedDemo
-                                && !(pausedUntil.Current is { } until && until > DateTimeOffset.UtcNow))
+                            if (!services.ForcedDemo && !(pausedUntil.Current is { } until && until > DateTimeOffset.UtcNow))
                             {
+                                elapsed = 0;
                                 await RefreshAsync();
                             }
                         }

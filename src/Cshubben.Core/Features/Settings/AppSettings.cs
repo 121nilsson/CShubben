@@ -69,7 +69,7 @@ public sealed record AppSettings
     /// <summary>One row per PR instead of two lines.</summary>
     public bool CompactLists { get; init; }
 
-    /// <summary>Background refresh interval in seconds while the window is active.</summary>
+    /// <summary>Refresh interval in seconds while the window is in front. See <see cref="RefreshPolicy"/> for the background.</summary>
     public int RefreshSeconds { get; init; } = DefaultRefreshSeconds;
 
     /// <summary>Notes folder override. Empty means the default folder in the data directory.</summary>
