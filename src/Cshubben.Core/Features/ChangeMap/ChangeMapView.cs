@@ -45,7 +45,8 @@ public static class ChangeMapView
 
     /// <summary>
     /// How many tests reach each member, through calls and interface implementations that exist on the head. A changed method or constructor
-    /// that none reaches is flagged, unless some of its callers were not walked (then a test may be among them).
+    /// that none reaches is flagged, unless some of its callers, or of the interface member it implements, were not walked (then a test may
+    /// be among them).
     /// </summary>
     public static IReadOnlyDictionary<string, CardSignal> Signals(ChangeMap map)
     {
@@ -68,13 +69,16 @@ public static class ChangeMapView
         }
 
         var interfaceMembers = map.Edges.Where(e => e.Kind == ReferenceKind.ImplementedBy).Select(e => e.FromKey).ToHashSet(StringComparer.Ordinal);
+        var unwalked = map.HiddenCallers.Keys
+            .Concat(map.Edges.Where(e => e.Kind == ReferenceKind.ImplementedBy && map.HiddenCallers.ContainsKey(e.FromKey)).Select(e => e.ToKey))
+            .ToHashSet(StringComparer.Ordinal);
         var signals = new Dictionary<string, CardSignal>(StringComparer.Ordinal);
         foreach (var node in map.Nodes.Where(n => !ChangeMapFocus.IsTest(n.Current)))
         {
             var tests = counts.GetValueOrDefault(node.Key);
             var changed = node.Change is ChangeKind.Added or ChangeKind.Modified;
             var callable = node.Current.Kind is DeclarationKind.Method or DeclarationKind.Constructor;
-            var none = tests == 0 && changed && callable && !interfaceMembers.Contains(node.Key) && !map.HiddenCallers.ContainsKey(node.Key);
+            var none = tests == 0 && changed && callable && !interfaceMembers.Contains(node.Key) && !unwalked.Contains(node.Key);
             if (tests > 0 || none) signals[node.Key] = new CardSignal(tests, none);
         }
 

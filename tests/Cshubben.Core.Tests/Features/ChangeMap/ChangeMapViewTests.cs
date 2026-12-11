@@ -157,6 +157,9 @@ public class ChangeMapViewTests
 
         var service = Assert.Single(view.Graph.Nodes, n => n.Current.Name == "UpdateAsync");
         Assert.Equal("IBinderService", service.Via?.ShortContainer);
+
+        // Two callers of the interface member were not walked, so "no test" is not claimed for its implementation.
+        Assert.False(view.Signals.ContainsKey(service.Key));
         Assert.True(service.SignatureChanged);
         Assert.Equal(2, view.Graph.Edges.Count(e => e.ToKey == service.Key));
         var options = Assert.Single(view.Loose);
