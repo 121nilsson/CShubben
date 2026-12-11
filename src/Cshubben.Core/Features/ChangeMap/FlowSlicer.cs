@@ -61,7 +61,10 @@ public static class FlowSlicer
                 : headDecl is null ? ChangeKind.Removed
                 : changedKeys.Contains(key) ? ChangeKind.Modified
                 : ChangeKind.Unchanged;
-            nodes[key] = new FlowNode(key, baseDecl, headDecl, change, baseDecl is not null && headDecl is not null && baseDecl.Signature != headDecl.Signature);
+            var removedLines = baseDecl is null ? 0 : files.Where(f => f.BasePath == baseDecl.File).Sum(f => f.Count(Side.Base, baseDecl.Span));
+            var addedLines = headDecl is null ? 0 : files.Where(f => f.Path == headDecl.File).Sum(f => f.Count(Side.Head, headDecl.Span));
+            nodes[key] = new FlowNode(key, baseDecl, headDecl, change, baseDecl is not null && headDecl is not null && baseDecl.Signature != headDecl.Signature,
+                addedLines, removedLines);
         }
 
         foreach (var (side, walk) in walks)

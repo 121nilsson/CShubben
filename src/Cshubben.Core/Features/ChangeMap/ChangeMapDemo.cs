@@ -113,13 +113,13 @@ public static class ChangeMapDemo
 
         var nodes = new[]
         {
-            new FlowNode(endpoint.Id, endpoint, endpoint, ChangeKind.Modified, false),
+            new FlowNode(endpoint.Id, endpoint, endpoint, ChangeKind.Modified, false, 2, 1),
             new FlowNode(consumer.Id, consumer, consumer, ChangeKind.Unchanged, false),
-            new FlowNode(contractHead.Id, contractBase, contractHead, ChangeKind.Modified, true),
-            new FlowNode(serviceHead.Id, serviceBase, serviceHead, ChangeKind.Modified, true),
+            new FlowNode(contractHead.Id, contractBase, contractHead, ChangeKind.Modified, true, 1, 1),
+            new FlowNode(serviceHead.Id, serviceBase, serviceHead, ChangeKind.Modified, true, 4, 3),
             new FlowNode(repository.Id, repository, repository, ChangeKind.Unchanged, false),
             new FlowNode(legacy.Id, legacy, legacy, ChangeKind.Unchanged, false),
-            new FlowNode(publisher.Id, null, publisher, ChangeKind.Added, false),
+            new FlowNode(publisher.Id, null, publisher, ChangeKind.Added, false, 3),
         };
 
         static CodeLocation B(string file, int line) => new(Side.Base, file, line);

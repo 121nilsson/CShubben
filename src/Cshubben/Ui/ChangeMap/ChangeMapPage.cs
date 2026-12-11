@@ -77,22 +77,30 @@ sealed class ChangeMapPage : Component<PageContext>
             return FlexColumn(Summary(full), Kit.EmptyNote("No C# declarations changed in this pull request.")) with { RowGap = 12 };
 
         // By default only what the change touches and the paths from entry points down to it; tests and unchanged context are counted, not
-        // drawn. Everything folds the tests into one card, so they do not crowd the entry column.
-        var focused = ChangeMapFocus.Focus(full);
-        var grouped = ChangeMapFocus.GroupTests(full);
-        var map = showAll ? grouped.Map : focused.Map;
-        var layout = GraphLayout.Layout(map);
-        var drawing = Border(FlowCanvas.Build(layout, selected, select)).Padding(8)
-            .HorizontalAlignment(HorizontalAlignment.Left).VerticalAlignment(VerticalAlignment.Top);
+        // drawn. Everything folds the tests into one card, so they do not crowd the entry column. Interface hops are one card, and members no
+        // call connects to are listed under the drawing instead of posing as entry points.
+        var view = ChangeMapView.Build(full, showAll);
+        var layout = GraphLayout.Layout(view.Graph);
+        var drawing = layout.Nodes.Count == 0
+            ? Kit.EmptyNote("No calls between the changed members.")
+            : Border(FlowCanvas.Build(layout, view.Signals, selected, select)).Padding(8)
+                .HorizontalAlignment(HorizontalAlignment.Left).VerticalAlignment(VerticalAlignment.Top);
         // Keyed by the view, so switching it mounts a fresh scroller that fits the new map.
-        var canvas = Border(ScrollView(drawing)
+        var flow = Border(ScrollView(drawing)
                 .ContentOrientation(ScrollingContentOrientation.Both)
                 .ZoomMode(ScrollingZoomMode.Enabled).ZoomRange(0.4, 2.0)
                 .HorizontalScrollMode(ScrollingScrollMode.Auto).VerticalScrollMode(ScrollingScrollMode.Auto)
                 .OnMount(FlowPanning.Attach))
             .Background(Theme.LayerFill).CornerRadius(8).BorderBrush(Theme.CardStroke).BorderThickness(1)
             .WithKey(showAll ? "map-all" : "map-focused");
-        var details = ScrollView(Details(result, layout, grouped.Tests, selected, select));
+        var canvas = view.Loose.Count == 0
+            ? (Element)flow
+            : Grid(
+                columns: [GridSize.Star()],
+                rows: [GridSize.Star(), GridSize.Auto],
+                flow.Grid(row: 0),
+                LooseTray.Build(view.Loose, selected, select).Margin(0, 8, 0, 0).Grid(row: 1));
+        var details = ScrollView(Details(result, layout, view, selected, select));
 
         // Side by side when there is room; on a narrow window the details go under the drawing.
         var board = windowWidth >= 1100
@@ -111,11 +119,11 @@ sealed class ChangeMapPage : Component<PageContext>
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
             Summary(full).Grid(row: 0),
-            Toolbar(full, focused, showAll, setShowAll).Margin(0, 12, 0, 0).Grid(row: 1),
+            Toolbar(full, view, showAll, setShowAll).Margin(0, 12, 0, 0).Grid(row: 1),
             board.Margin(0, 8, 0, 0).Grid(row: 2));
     }
 
-    private static Element Toolbar(ChangeMap full, FocusedMap focused, bool showAll, Action<bool> setShowAll)
+    private static Element Toolbar(ChangeMap full, MapView focused, bool showAll, Action<bool> setShowAll)
     {
         var parts = new List<string>();
         if (showAll)
@@ -124,7 +132,7 @@ sealed class ChangeMapPage : Component<PageContext>
         }
         else
         {
-            parts.Add(focused.Map.Nodes.Count + " of " + full.Nodes.Count + " members");
+            parts.Add(focused.Shown + " of " + full.Nodes.Count + " members");
             if (focused.HiddenTests > 0) parts.Add(focused.HiddenTests + (focused.HiddenTests == 1 ? " test hidden" : " tests hidden"));
             if (focused.HiddenContext > 0) parts.Add(focused.HiddenContext + " unchanged hidden");
         }
@@ -196,19 +204,25 @@ sealed class ChangeMapPage : Component<PageContext>
         return string.Join(" · ", parts);
     }
 
-    private static Element Details(ChangeMapResult result, FlowLayout layout, IReadOnlyList<FlowNode> tests, string? selected, Action<string> select)
+    private static Element Details(ChangeMapResult result, FlowLayout layout, MapView view, string? selected, Action<string> select)
     {
+        var tests = view.Tests;
         if (selected is not null && selected.StartsWith(FlowCanvas.EdgePrefix, StringComparison.Ordinal)
             && int.TryParse(selected[FlowCanvas.EdgePrefix.Length..], out var index) && index >= 0 && index < layout.Edges.Count)
             return EdgeDetails(result, layout, layout.Edges[index].Edge, select);
 
         if (selected is not null && selected.StartsWith(FlowCanvas.NodePrefix, StringComparison.Ordinal)
-            && layout.Nodes.FirstOrDefault(n => n.Node.Key == selected[FlowCanvas.NodePrefix.Length..]) is { } node)
-            return node.Node.Key == ChangeMapFocus.TestsKey ? TestsDetails(layout, node.Node, tests, select) : NodeDetails(result, layout, node.Node, select);
+            && layout.Nodes.Select(n => n.Node).Concat(view.Loose.SelectMany(g => g.Nodes)).FirstOrDefault(n => n.Key == selected[FlowCanvas.NodePrefix.Length..]) is { } node)
+        {
+            return node.Key == ChangeMapFocus.TestsKey
+                ? TestsDetails(layout, node, tests, select)
+                : NodeDetails(result, layout, node, view.Signals.GetValueOrDefault(node.Key), layout.Nodes.FirstOrDefault(n => n.Node.Key == node.Key)?.HiddenCallers ?? 0, select);
+        }
 
         return Card(FlexColumn(
             TextBlock("Reading the map").FontSize(14).SemiBold(),
-            Kit.Muted("Entry points are on the left; each column is one call further in. Select a card or a dot on a line to see the code.")
+            Kit.Muted("Entry points are on the left; each column is one call further in, and each separate flow has its own rows. "
+                    + "A call through an interface goes straight to the implementation (\"via\"). Select a card or a dot on a line to see the code.")
                 .TextWrapping(TextWrapping.Wrap),
             Legend("+", Tone.Success, "A call the pull request adds"),
             Legend("−", Tone.Danger, "A call the pull request removes (dashed)"),
@@ -258,7 +272,7 @@ sealed class ChangeMapPage : Component<PageContext>
         return Card(FlexColumn(rows.ToArray()) with { RowGap = 10 });
     }
 
-    private static Element NodeDetails(ChangeMapResult result, FlowLayout layout, FlowNode node, Action<string> select)
+    private static Element NodeDetails(ChangeMapResult result, FlowLayout layout, FlowNode node, CardSignal? signal, int hiddenCallers, Action<string> select)
     {
         var d = node.Current;
         var tone = FlowCanvas.ToneOf(node);
@@ -276,9 +290,20 @@ sealed class ChangeMapPage : Component<PageContext>
                 TextBlock(d.Name).FontSize(16).SemiBold().TextWrapping(TextWrapping.Wrap),
                 FlexRow(
                     Kit.Muted(meta).TextWrapping(TextWrapping.Wrap),
-                    change is null ? null : TextBlock(change).FontSize(12).SemiBold().Foreground(Kit.Fg(tone))) with { ColumnGap = 8, Wrap = FlexWrap.Wrap })
+                    change is null ? null : TextBlock(change).FontSize(12).SemiBold().Foreground(Kit.Fg(tone)),
+                    FlowCanvas.DiffSize(node)) with { ColumnGap = 8, Wrap = FlexWrap.Wrap })
                 with { RowGap = 2 },
         };
+        if (node.Via is { } via)
+            rows.Add(Kit.Muted("Implements " + via.DisplayName + ". Calls through the interface are drawn to this card.").TextWrapping(TextWrapping.Wrap));
+
+        // The count comes from the callers that were walked, so "none" is a finding about the map, not a proof.
+        if (signal is { Tests: > 0 })
+            rows.Add(Kit.Muted(signal.Tests == 1 ? "1 test reaches this member." : signal.Tests + " tests reach this member."));
+        else if (signal is { NoTestFound: true })
+            rows.Add(TextBlock("No test found that reaches this member, in the callers that were analyzed.").FontSize(12).Foreground(Kit.Fg(Tone.Warning)).TextWrapping(TextWrapping.Wrap));
+        if (hiddenCallers > 0)
+            rows.Add(Kit.Muted("+" + hiddenCallers + (hiddenCallers == 1 ? " caller is not drawn." : " callers are not drawn.")));
         if (d.Entry is { } entry)
             rows.Add(TextBlock(entry.Label).FontFamily("Cascadia Mono, Consolas").FontSize(12).Foreground(Theme.AccentText).TextWrapping(TextWrapping.Wrap));
 

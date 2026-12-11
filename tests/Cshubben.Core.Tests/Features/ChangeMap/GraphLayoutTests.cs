@@ -70,6 +70,73 @@ public class GraphLayoutTests
     }
 
     [Fact]
+    public void Separate_flows_get_their_own_rows_and_the_entry_point_flow_comes_first()
+    {
+        static FlowNode N(string name, ChangeKind change = ChangeKind.Unchanged, bool entry = false)
+        {
+            var d = new Declaration("p|" + name, DeclarationKind.Method, name, "Ns.T", "src/App/App.csproj", name + "()", "public", "src/App/T.cs", new LineSpan(1, 2),
+                entry ? new EntryPoint(EntryKind.MessageConsumer, "", name) : null);
+            return new FlowNode(d.Id, d, d, change, false);
+        }
+
+        static FlowEdge E(FlowNode from, FlowNode to) => new(from.Key, to.Key, ReferenceKind.Calls, Dispatch.Direct, ChangeKind.Unchanged, null, null);
+
+        // Wiring comes first in the map, as it does by file order; the consumer's chain is the story.
+        var startup = N("ConfigureServices");
+        var register = N("Register", ChangeKind.Modified);
+        var add = N("AddServices", ChangeKind.Modified);
+        var consume = N("Consume", ChangeKind.Added, entry: true);
+        var offboard = N("Offboard", ChangeKind.Added);
+        var delete = N("Delete", ChangeKind.Added);
+        var map = Demo with
+        {
+            Nodes = new[] { startup, register, add, consume, offboard, delete },
+            Edges = new[] { E(startup, register), E(startup, add), E(consume, offboard), E(offboard, delete) },
+            HiddenCallers = new Dictionary<string, int>(),
+        };
+
+        var layout = GraphLayout.Layout(map);
+        var placed = layout.Nodes.ToDictionary(n => n.Node.Current.Name);
+
+        Assert.Equal(placed["Consume"].Y, placed["Offboard"].Y);
+        Assert.Equal(placed["Consume"].Y, placed["Delete"].Y);
+        Assert.Equal(new[] { 0, 1, 2 }, new[] { placed["Consume"].Layer, placed["Offboard"].Layer, placed["Delete"].Layer });
+        Assert.True(placed["Consume"].Y < placed["ConfigureServices"].Y);
+        Assert.All(new[] { "ConfigureServices", "Register", "AddServices" }, name => Assert.True(placed[name].Y > placed["Delete"].Y));
+        Assert.Equal(placed["ConfigureServices"].Y, placed["Register"].Y);
+        Assert.True(placed["AddServices"].Y > placed["Register"].Y);
+    }
+
+    [Fact]
+    public void A_card_sits_level_with_its_caller_when_the_row_is_free()
+    {
+        static FlowNode N(string name, bool entry = false)
+        {
+            var d = new Declaration("p|" + name, DeclarationKind.Method, name, "Ns.T", "src/App/App.csproj", name + "()", "public", "src/App/T.cs", new LineSpan(1, 2),
+                entry ? new EntryPoint(EntryKind.HttpEndpoint, "GET", "/" + name) : null);
+            return new FlowNode(d.Id, d, d, ChangeKind.Modified, false);
+        }
+
+        static FlowEdge E(FlowNode from, FlowNode to) => new(from.Key, to.Key, ReferenceKind.Calls, Dispatch.Direct, ChangeKind.Unchanged, null, null);
+
+        var a = N("A", entry: true);
+        var b = N("B", entry: true);
+        var shared = N("Shared");
+        var onlyB = N("OnlyB");
+        var map = Demo with
+        {
+            Nodes = new[] { a, b, shared, onlyB },
+            Edges = new[] { E(a, shared), E(b, shared), E(b, onlyB) },
+            HiddenCallers = new Dictionary<string, int>(),
+        };
+
+        var placed = GraphLayout.Layout(map).Nodes.ToDictionary(n => n.Node.Current.Name);
+
+        Assert.Equal(placed["A"].Y, placed["Shared"].Y);
+        Assert.Equal(placed["B"].Y, placed["OnlyB"].Y);
+    }
+
+    [Fact]
     public void Hidden_callers_are_carried_to_the_card()
     {
         var layout = GraphLayout.Layout(Demo);

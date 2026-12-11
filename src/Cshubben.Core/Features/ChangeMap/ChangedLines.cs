@@ -14,8 +14,15 @@ public sealed record FileLines(
     string? OldPath,
     FileChangeStatus Status,
     IReadOnlyList<LineSpan> BaseLines,
-    IReadOnlyList<LineSpan> HeadLines)
+    IReadOnlyList<LineSpan> HeadLines,
+    IReadOnlyList<LineSpan>? Removed = null,
+    IReadOnlyList<LineSpan>? Added = null)
 {
+    /// <summary>Lines of <paramref name="span"/> the diff removed (base side) or added (head side). Unlike <see cref="On"/>, no stand-in lines.</summary>
+    public int Count(Side side, LineSpan span) =>
+        ((side == Side.Base ? Removed : Added) ?? Array.Empty<LineSpan>())
+            .Sum(l => Math.Max(0, Math.Min(l.End, span.End) - Math.Max(l.Start, span.Start) + 1));
+
     public string BasePath => OldPath ?? Path;
 
     public IReadOnlyList<LineSpan> On(Side side) => side == Side.Base ? BaseLines : HeadLines;
@@ -34,16 +41,20 @@ public static partial class ChangedLines
         var status = FileChangeStatus.Modified;
         var baseLines = new List<LineSpan>();
         var headLines = new List<LineSpan>();
+        var removed = new List<LineSpan>();
+        var added = new List<LineSpan>();
 
         void Flush()
         {
             if (path is null) return;
-            files.Add(new FileLines(path, oldPath != path ? oldPath : null, status, baseLines.ToArray(), headLines.ToArray()));
+            files.Add(new FileLines(path, oldPath != path ? oldPath : null, status, baseLines.ToArray(), headLines.ToArray(), removed.ToArray(), added.ToArray()));
             path = null;
             oldPath = null;
             status = FileChangeStatus.Modified;
             baseLines.Clear();
             headLines.Clear();
+            removed.Clear();
+            added.Clear();
         }
 
         foreach (var raw in diff.Split('\n'))
@@ -85,6 +96,8 @@ public static partial class ChangedLines
                 var newCount = m.Groups[4].Success ? Number(m.Groups[4].Value) : 1;
                 baseLines.Add(Span(oldStart, oldCount));
                 headLines.Add(Span(newStart, newCount));
+                if (oldCount > 0) removed.Add(Span(oldStart, oldCount));
+                if (newCount > 0) added.Add(Span(newStart, newCount));
             }
         }
 

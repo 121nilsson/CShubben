@@ -20,14 +20,14 @@ static class FlowCanvas
     public const string NodePrefix = "n:";
     public const string EdgePrefix = "e:";
 
-    public static Element Build(FlowLayout layout, string? selected, Action<string> select)
+    public static Element Build(FlowLayout layout, IReadOnlyDictionary<string, CardSignal> signals, string? selected, Action<string> select)
     {
         var focus = Focus(layout, selected);
         var children = new List<Element>();
         for (var i = 0; i < layout.Edges.Count; i++)
             children.AddRange(Edge(layout.Edges[i], selected == EdgePrefix + i, focus is null || focus.Value.Edges.Contains(i)));
         foreach (var node in layout.Nodes)
-            children.Add(Node(node, selected == NodePrefix + node.Node.Key, focus is null || focus.Value.Nodes.Contains(node.Node.Key), select));
+            children.Add(Node(node, signals.GetValueOrDefault(node.Node.Key), selected == NodePrefix + node.Node.Key, focus is null || focus.Value.Nodes.Contains(node.Node.Key), select));
         for (var i = 0; i < layout.Edges.Count; i++)
         {
             // Dots only where there is something to look at: changed calls, and every call of the selection.
@@ -75,6 +75,9 @@ static class FlowCanvas
         if (selected.StartsWith(NodePrefix, StringComparison.Ordinal))
         {
             var key = selected[NodePrefix.Length..];
+
+            // A member picked from the list under the drawing is not on the canvas: nothing to light up, so nothing fades.
+            if (!layout.Nodes.Any(n => n.Node.Key == key)) return null;
             nodes.Add(key);
             for (var i = 0; i < layout.Edges.Count; i++)
             {
@@ -147,7 +150,24 @@ static class FlowCanvas
             .WithKey("dot-" + index);
     }
 
-    private static Element Node(PlacedNode placed, bool selected, bool lit, Action<string> select)
+    /// <summary>The lines a change adds and removes inside a member, in the diff colours; nothing when it has none.</summary>
+    public static Element? DiffSize(FlowNode node)
+    {
+        var parts = new List<Element>();
+        if (node.AddedLines > 0) parts.Add(TextBlock("+" + node.AddedLines).FontSize(12).Foreground(Kit.Fg(Tone.Success)));
+        if (node.RemovedLines > 0) parts.Add(TextBlock("\u2212" + node.RemovedLines).FontSize(12).Foreground(Kit.Fg(Tone.Danger)));
+        return parts.Count == 0 ? null : HStack(4, parts.ToArray());
+    }
+
+    /// <summary>What a card says about tests: a quiet count, or a warning when a changed member has none. Null when there is nothing to say.</summary>
+    public static Element? TestNote(CardSignal? signal)
+    {
+        if (signal is null) return null;
+        if (signal.Tests > 0) return Kit.Muted(signal.Tests == 1 ? "1 test" : signal.Tests + " tests");
+        return signal.NoTestFound ? TextBlock("No test found").FontSize(12).Foreground(Kit.Fg(Tone.Warning)) : null;
+    }
+
+    private static Element Node(PlacedNode placed, CardSignal? signal, bool selected, bool lit, Action<string> select)
     {
         var node = placed.Node;
         var d = node.Current;
@@ -161,16 +181,21 @@ static class FlowCanvas
             _ => d.Kind is DeclarationKind.Constructor ? "" : "",
         };
         var project = ProjectName(d.Project);
-        var where = isTests ? "Call the members on the right" : project.Length == 0 ? d.ShortContainer : d.ShortContainer + " · " + project;
+        // The project is in the tooltip and the side panel; on the card it only pushed the type's name out of sight.
+        var where = isTests ? "Call the members on the right" : node.Via is { } via ? d.ShortContainer + " · via " + via.ShortContainer : d.ShortContainer;
 
-        var name = TextBlock(d.Name).FontSize(14).SemiBold().TextTrimming(TextTrimming.CharacterEllipsis);
+        var name = TextBlock(d.Name).FontSize(14).SemiBold().TextWrapping().MaxLines(2).TextTrimming(TextTrimming.CharacterEllipsis);
         if (node.Change == ChangeKind.Removed) name = name.TextDecorations(TextDecorations.Strikethrough);
 
         Element detail = d.Entry is { } entry
             ? TextBlock(entry.Label).FontFamily("Cascadia Mono, Consolas").FontSize(12).Foreground(Theme.AccentText).TextTrimming(TextTrimming.CharacterEllipsis)
             : placed.HiddenCallers > 0
                 ? Kit.Muted("+" + placed.HiddenCallers + (placed.HiddenCallers == 1 ? " caller not drawn" : " callers not drawn"))
-                : TextBlock("");
+                : TestNote(signal) ?? TextBlock("");
+        var changeParts = new List<Element>();
+        if (word is not null) changeParts.Add(TextBlock(word).FontSize(12).SemiBold().Foreground(Kit.Fg(tone)));
+        if (DiffSize(node) is { } size) changeParts.Add(size);
+        var change = HStack(6, changeParts.ToArray());
 
         var body = FlexColumn(
             Grid(
@@ -181,7 +206,7 @@ static class FlowCanvas
             Grid(
                 [GridSize.Star(), GridSize.Auto], [GridSize.Auto],
                 detail.Grid(column: 0),
-                (word is null ? (Element)TextBlock("") : TextBlock(word).FontSize(12).SemiBold().Foreground(Kit.Fg(tone)).Margin(8, 0, 0, 0)).Grid(column: 1)))
+                change.Margin(8, 0, 0, 0).Grid(column: 1)))
             with { RowGap = 2 };
 
         // The stripe sits inside the hairline, so its outer corners follow the card's radius minus the border.
@@ -193,7 +218,7 @@ static class FlowCanvas
                 Grid(
                     [GridSize.Px(3), GridSize.Star()], [GridSize.Star()],
                     stripe.Grid(column: 0),
-                    Border(body).Padding(12, 8, 12, 8).Grid(column: 1)))
+                    Border(body.VerticalAlignment(VerticalAlignment.Center)).Padding(12, 8, 12, 8).Grid(column: 1)))
             .Size(placed.Width, placed.Height)
             .CornerRadius(8)
             .Background(Theme.CardBackground)
@@ -204,7 +229,7 @@ static class FlowCanvas
         var label = (isTests ? d.Name : d.DisplayName) + (word is null ? "" : ", " + word) + (d.Entry is { } e ? ", " + e.Label : "");
         return Button(card, () => select(NodePrefix + node.Key)).SubtleButton().Padding(0).BorderThickness(0)
             .MinWidth(0).MinHeight(0).Size(placed.Width, placed.Height)
-            .ToolTip(isTests ? d.Name : d.DisplayName).AutomationName(label)
+            .ToolTip(isTests ? d.Name : project.Length == 0 ? d.DisplayName : d.DisplayName + " · " + project).AutomationName(label)
             .Canvas(placed.X, placed.Y)
             .WithKey("node-" + node.Key);
     }
