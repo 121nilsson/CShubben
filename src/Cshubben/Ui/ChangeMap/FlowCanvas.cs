@@ -21,14 +21,18 @@ static class FlowCanvas
     public const string NodePrefix = "n:";
     public const string EdgePrefix = "e:";
 
-    public static Element Build(FlowLayout layout, IReadOnlyDictionary<string, CardSignal> signals, string? selected, Action<string> select)
+    /// <summary>The check on a card or a row the reader has marked as viewed.</summary>
+    public static TextBlockElement ViewedMark() => Kit.Glyph("\uE73E", 12).Foreground(Theme.SecondaryText);
+
+    public static Element Build(
+        FlowLayout layout, IReadOnlyDictionary<string, CardSignal> signals, IReadOnlySet<string> viewed, string? selected, Action<string> select)
     {
         var focus = Focus(layout, selected);
         var children = new List<Element>();
         for (var i = 0; i < layout.Edges.Count; i++)
             children.AddRange(Edge(layout.Edges[i], selected == EdgePrefix + i, focus is null || focus.Edges.Contains(i), focus is not null));
         foreach (var node in layout.Nodes)
-            children.Add(Node(node, signals.GetValueOrDefault(node.Node.Key), selected == NodePrefix + node.Node.Key, focus is null || focus.Nodes.Contains(node.Node.Key), select));
+            children.Add(Node(node, signals.GetValueOrDefault(node.Node.Key), viewed.Contains(node.Node.Key), selected == NodePrefix + node.Node.Key, focus is null || focus.Nodes.Contains(node.Node.Key), select));
         for (var i = 0; i < layout.Edges.Count; i++)
         {
             // Dots only where there is something to look at: changed calls, and the calls that touch the selection itself.
@@ -152,7 +156,7 @@ static class FlowCanvas
         return signal.NoTestFound ? TextBlock("No test found").FontSize(12).Foreground(Kit.Fg(Tone.Warning)) : null;
     }
 
-    private static Element Node(PlacedNode placed, CardSignal? signal, bool selected, bool lit, Action<string> select)
+    private static Element Node(PlacedNode placed, CardSignal? signal, bool viewed, bool selected, bool lit, Action<string> select)
     {
         var node = placed.Node;
         var d = node.Current;
@@ -184,9 +188,10 @@ static class FlowCanvas
 
         var body = FlexColumn(
             Grid(
-                [GridSize.Auto, GridSize.Star()], [GridSize.Auto],
+                [GridSize.Auto, GridSize.Star(), GridSize.Auto], [GridSize.Auto],
                 Kit.Glyph(glyph, 13).Foreground(Theme.SecondaryText).VerticalAlignment(VerticalAlignment.Center).Margin(0, 0, 8, 0),
-                name.Grid(column: 1)),
+                name.Grid(column: 1),
+                (viewed ? (Element)ViewedMark().VerticalAlignment(VerticalAlignment.Top).Margin(8, 4, 0, 0) : TextBlock("")).Grid(column: 2)),
             Kit.Muted(where).TextTrimming(TextTrimming.CharacterEllipsis),
             Grid(
                 [GridSize.Star(), GridSize.Auto], [GridSize.Auto],
@@ -211,7 +216,7 @@ static class FlowCanvas
             .BorderThickness(inset)
             .Opacity(lit ? 1 : 0.8);
 
-        var label = (isTests ? d.Name : d.DisplayName) + (word is null ? "" : ", " + word) + (d.Entry is { } e ? ", " + e.Label : "");
+        var label = (isTests ? d.Name : d.DisplayName) + (word is null ? "" : ", " + word) + (d.Entry is { } e ? ", " + e.Label : "") + (viewed ? ", viewed" : "");
         return Button(card, () => select(NodePrefix + node.Key)).SubtleButton().Padding(0).BorderThickness(0)
             .MinWidth(0).MinHeight(0).Size(placed.Width, placed.Height)
             .ToolTip(isTests ? d.Name : project.Length == 0 ? d.DisplayName : d.DisplayName + " · " + project).AutomationName(label)

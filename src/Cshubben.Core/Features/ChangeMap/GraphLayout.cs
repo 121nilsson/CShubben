@@ -2,8 +2,8 @@ using Cshubben.Core.Shared;
 
 namespace Cshubben.Core.Features.ChangeMap;
 
-/// <summary>A node card with its place on the canvas.</summary>
-public sealed record PlacedNode(FlowNode Node, int Layer, double X, double Y, double Width, double Height, int HiddenCallers);
+/// <summary>A node card with its place on the canvas. <paramref name="Flow"/> numbers the connected flows from the top.</summary>
+public sealed record PlacedNode(FlowNode Node, int Layer, double X, double Y, double Width, double Height, int HiddenCallers, int Flow = 0);
 
 /// <summary>An edge as drawable figures: the curve and its arrow head, plus a point in the middle for a hit target.</summary>
 public sealed record PlacedEdge(FlowEdge Edge, SvgFigure Curve, SvgFigure Arrow, SvgPoint Middle);
@@ -52,15 +52,16 @@ public static class GraphLayout
         var nodes = new Dictionary<string, PlacedNode>(StringComparer.Ordinal);
         var top = metrics.Margin;
         double bottom = 0;
-        foreach (var flow in flows)
+        for (var f = 0; f < flows.Length; f++)
         {
+            var flow = flows[f];
             var columns = flow.GroupBy(k => layer[k]).OrderBy(g => g.Key).Select(g => g.ToList()).ToList();
             var slots = Slots(columns, incoming, backEdges);
             foreach (var key in flow)
             {
                 var x = metrics.Margin + layer[key] * (metrics.NodeWidth + metrics.ColumnGap);
                 var y = top + slots[key] * (metrics.NodeHeight + metrics.RowGap);
-                nodes[key] = new PlacedNode(byKey[key], layer[key], x, y, metrics.NodeWidth, metrics.NodeHeight, map.HiddenCallers.GetValueOrDefault(key));
+                nodes[key] = new PlacedNode(byKey[key], layer[key], x, y, metrics.NodeWidth, metrics.NodeHeight, map.HiddenCallers.GetValueOrDefault(key), f);
             }
 
             // A back or same-column call loops under its cards; leave room so it does not run into the next flow.

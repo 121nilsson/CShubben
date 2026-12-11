@@ -29,6 +29,9 @@ sealed class ChangeMapPage : Component<PageContext>
         var (windowWidth, _) = UseWindowSize();
         var scroll = UseRef<ScrollView?>(null);
 
+        // Which changed members the reader has been through. Kept for as long as this pull request's map is open.
+        var (viewed, setViewed) = UseState<IReadOnlySet<string>>(new HashSet<string>(StringComparer.Ordinal), true);
+
         var resource = UseResource<ChangeMapResult?>(
             async ct => live ? await ChangeMapLoader.LoadAsync(ctx.Services, pr!, ct) : ChangeMapLoader.Demo(),
             new object[] { live, pr?.Id ?? "", tick },
@@ -57,7 +60,7 @@ sealed class ChangeMapPage : Component<PageContext>
         {
             // The selection names a layout position, so it is cleared when the view changes.
             void Toggle(bool all) { setSelected(null); setShowAll(all); }
-            content = Body(result, showAll, Toggle, selected, key => setSelected(key == selected ? null : key), windowWidth, scroll);
+            content = Body(result, showAll, Toggle, selected, key => setSelected(key == selected ? null : key), windowWidth, scroll, viewed, setViewed);
         }
 
         return Grid(
@@ -75,7 +78,8 @@ sealed class ChangeMapPage : Component<PageContext>
     private const string MemberPrefix = "member:";
 
     private static Element Body(
-        ChangeMapResult result, bool showAll, Action<bool> setShowAll, string? selected, Action<string> pick, double windowWidth, Ref<ScrollView?> scroll)
+        ChangeMapResult result, bool showAll, Action<bool> setShowAll, string? selected, Action<string> pick, double windowWidth, Ref<ScrollView?> scroll,
+        IReadOnlySet<string> viewed, Action<IReadOnlySet<string>> setViewed)
     {
         var full = result.Map;
         if (full.Nodes.Count == 0)
@@ -111,7 +115,7 @@ sealed class ChangeMapPage : Component<PageContext>
         }
         var drawing = layout.Nodes.Count == 0
             ? Kit.EmptyNote("No calls between the changed members.")
-            : Border(FlowCanvas.Build(layout, view.Signals, selected, Select)).Padding(8)
+            : Border(FlowCanvas.Build(layout, view.Signals, viewed, selected, Select)).Padding(8)
                 .HorizontalAlignment(HorizontalAlignment.Left).VerticalAlignment(VerticalAlignment.Top);
         // Keyed by the view, so switching it mounts a fresh scroller that fits the new map.
         var flow = Border(ScrollView(drawing)
@@ -131,8 +135,24 @@ sealed class ChangeMapPage : Component<PageContext>
                 columns: [GridSize.Star()],
                 rows: [GridSize.Star(), GridSize.Auto],
                 flow.Grid(row: 0),
-                LooseTray.Build(view.Loose, selected, Select).Margin(0, 8, 0, 0).Grid(row: 1));
-        var details = ScrollView(Details(result, layout, view, selected, Select));
+                LooseTray.Build(view.Loose, viewed, selected, Select).Margin(0, 8, 0, 0).Grid(row: 1));
+
+        // The reading order: changed members from the entry points inward. Next marks the one being left as viewed.
+        var order = ReadingOrder.Of(layout, view.Loose);
+        var current = selected is not null && selected.StartsWith(FlowCanvas.NodePrefix, StringComparison.Ordinal) ? selected[FlowCanvas.NodePrefix.Length..] : null;
+        void SetViewed(string key, bool on)
+        {
+            var next = new HashSet<string>(viewed, StringComparer.Ordinal);
+            if (on ? next.Add(key) : next.Remove(key)) setViewed(next);
+        }
+
+        void Step(int delta)
+        {
+            if (delta > 0 && current is not null && order.Contains(current)) SetViewed(current, true);
+            if (ReadingOrder.Step(order, current, delta) is { } target && target != current) Select(FlowCanvas.NodePrefix + target);
+        }
+
+        var details = ScrollView(Details(result, layout, view, selected, Select, viewed, order, SetViewed));
 
         // Side by side when there is room; on a narrow window the details go under the drawing.
         var board = windowWidth >= 1100
@@ -151,11 +171,20 @@ sealed class ChangeMapPage : Component<PageContext>
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
             Summary(full, layout, Select).Grid(row: 0),
-            Toolbar(full, view, showAll, setShowAll).Margin(0, 12, 0, 0).Grid(row: 1),
-            board.Margin(0, 8, 0, 0).Grid(row: 2));
+            Toolbar(full, view, showAll, setShowAll, order, current, viewed, Step).Margin(0, 12, 0, 0).Grid(row: 1),
+            board.Margin(0, 8, 0, 0).Grid(row: 2))
+            .OnKeyDown((_, e) =>
+            {
+                // "." and "," step through the changes, like next and previous in a review. Not letters: those belong to the app's go-to chords.
+                if (e.Handled || (int)e.Key is not (190 or 188) || Palette.KeyInput.IsDown(Windows.System.VirtualKey.Control) || Palette.KeyInput.IsDown(Windows.System.VirtualKey.Menu)) return;
+                Step((int)e.Key == 190 ? 1 : -1);
+                e.Handled = true;
+            });
     }
 
-    private static Element Toolbar(ChangeMap full, MapView focused, bool showAll, Action<bool> setShowAll)
+    private static Element Toolbar(
+        ChangeMap full, MapView focused, bool showAll, Action<bool> setShowAll,
+        IReadOnlyList<string> order, string? current, IReadOnlySet<string> viewed, Action<int> step)
     {
         var parts = new List<string>();
         if (showAll)
@@ -171,12 +200,25 @@ sealed class ChangeMapPage : Component<PageContext>
 
         var toggle = focused.Hidden == 0 ? (Element)TextBlock("") :
             ToggleSwitch(showAll, setShowAll, "Show tests and unchanged", "Show tests and unchanged").AutomationName("Show tests and unchanged members");
+        // Where the reader is among the changes, and the way to the next one.
+        var at = current is null ? -1 : order.ToList().IndexOf(current);
+        var done = order.Count(viewed.Contains);
+        var progress = (at < 0 ? order.Count + (order.Count == 1 ? " change" : " changes") : (at + 1) + " of " + order.Count)
+            + (done == 0 ? "" : " · " + done + " viewed");
+        var walk = order.Count == 0 ? (Element)TextBlock("") : HStack(4,
+            Button(Kit.Glyph("\uE76B", 12), () => step(-1)).SubtleButton().Padding(8, 6).MinWidth(0).MinHeight(0)
+                .AutomationName("Previous change").ToolTip("Previous change (,)"),
+            Kit.Muted(progress).VerticalAlignment(VerticalAlignment.Center),
+            Button(Kit.Glyph("\uE76C", 12), () => step(1)).SubtleButton().Padding(8, 6).MinWidth(0).MinHeight(0)
+                .AutomationName("Next change").ToolTip("Next change (.) and mark this one as viewed"));
+
         return Grid(
-            columns: [GridSize.Star(), GridSize.Auto],
+            columns: [GridSize.Star(), GridSize.Auto, GridSize.Auto],
             rows: [GridSize.Auto],
             Kit.Muted(string.Join(" · ", parts)).TextTrimming(TextTrimming.CharacterEllipsis).VerticalAlignment(VerticalAlignment.Center)
                 .ToolTip("Drag empty space or use the middle button to pan, Shift+wheel to scroll sideways, Ctrl+wheel to zoom").Grid(column: 0),
-            toggle.Margin(12, 0, 0, 0).VerticalAlignment(VerticalAlignment.Center).Grid(column: 1));
+            walk.Margin(12, 0, 0, 0).VerticalAlignment(VerticalAlignment.Center).Grid(column: 1),
+            toggle.Margin(12, 0, 0, 0).VerticalAlignment(VerticalAlignment.Center).Grid(column: 2));
     }
 
     private static Element Summary(ChangeMap map, FlowLayout? layout, Action<string> select)
@@ -247,7 +289,9 @@ sealed class ChangeMapPage : Component<PageContext>
         return string.Join(" · ", parts);
     }
 
-    private static Element Details(ChangeMapResult result, FlowLayout layout, MapView view, string? selected, Action<string> select)
+    private static Element Details(
+        ChangeMapResult result, FlowLayout layout, MapView view, string? selected, Action<string> select,
+        IReadOnlySet<string> viewed, IReadOnlyList<string> order, Action<string, bool> setViewed)
     {
         var tests = view.Tests;
         if (selected is not null && selected.StartsWith(FlowCanvas.EdgePrefix, StringComparison.Ordinal)
@@ -259,13 +303,15 @@ sealed class ChangeMapPage : Component<PageContext>
         {
             return node.Key == ChangeMapFocus.TestsKey
                 ? TestsDetails(layout, node, tests, select)
-                : NodeDetails(result, layout, node, view.Signals.GetValueOrDefault(node.Key), layout.Nodes.FirstOrDefault(n => n.Node.Key == node.Key)?.HiddenCallers ?? 0, select);
+                : NodeDetails(result, layout, node, view.Signals.GetValueOrDefault(node.Key), layout.Nodes.FirstOrDefault(n => n.Node.Key == node.Key)?.HiddenCallers ?? 0, select,
+                    order.Contains(node.Key) ? viewed.Contains(node.Key) : null, on => setViewed(node.Key, on));
         }
 
         return Card(FlexColumn(
             TextBlock("Reading the map").FontSize(14).SemiBold(),
             Kit.Muted("Entry points are on the left; each column is one call further in, and each separate flow has its own rows. "
-                    + "A call through an interface goes straight to the implementation (\"via\"). Select a card or a dot on a line to see the code.")
+                    + "A call through an interface goes straight to the implementation (\"via\"). Select a card or a dot on a line to see the code. "
+                    + "The arrows above the map (or . and ,) walk the changes in reading order.")
                 .TextWrapping(TextWrapping.Wrap),
             Legend("+", Tone.Success, "A call the pull request adds"),
             Legend("−", Tone.Danger, "A call the pull request removes (dashed)"),
@@ -315,7 +361,9 @@ sealed class ChangeMapPage : Component<PageContext>
         return Card(FlexColumn(rows.ToArray()) with { RowGap = 10 });
     }
 
-    private static Element NodeDetails(ChangeMapResult result, FlowLayout layout, FlowNode node, CardSignal? signal, int hiddenCallers, Action<string> select)
+    private static Element NodeDetails(
+        ChangeMapResult result, FlowLayout layout, FlowNode node, CardSignal? signal, int hiddenCallers, Action<string> select,
+        bool? viewed, Action<bool> setViewed)
     {
         var d = node.Current;
         var tone = FlowCanvas.ToneOf(node);
@@ -364,8 +412,23 @@ sealed class ChangeMapPage : Component<PageContext>
         rows.Add(CallList("Called by", edges.Where(p => p.Edge.ToKey == node.Key).Select(p => (p.Edge, p.Index, p.Edge.FromKey)), layout, select));
         rows.Add(CallList("Calls", edges.Where(p => p.Edge.FromKey == node.Key).Select(p => (p.Edge, p.Index, p.Edge.ToKey)), layout, select));
 
-        var location = node.Head is { } head ? new CodeLocation(Side.Head, head.File, head.Span.Start) : new CodeLocation(Side.Base, node.Base!.File, node.Base.Span.Start);
-        rows.Add(Component<SourcePeek, SourcePeekProps>(new SourcePeekProps(result, location, tone)).WithKey("peek-node-" + node.Key));
+        // A changed member shows what changed inside it; an unchanged one is context, so where it is declared is enough.
+        if (node.Change == ChangeKind.Unchanged)
+        {
+            var location = node.Head is { } head ? new CodeLocation(Side.Head, head.File, head.Span.Start) : new CodeLocation(Side.Base, node.Base!.File, node.Base.Span.Start);
+            rows.Add(Component<SourcePeek, SourcePeekProps>(new SourcePeekProps(result, location, tone)).WithKey("peek-node-" + node.Key));
+        }
+        else
+        {
+            rows.Add(Component<MemberDiffView, MemberDiffProps>(new MemberDiffProps(result, node)).WithKey("diff-node-" + node.Key));
+        }
+
+        if (viewed is { } seen)
+        {
+            rows.Add(Button(seen ? "Viewed" : "Mark as viewed", () => setViewed(!seen)).SubtleButton().HorizontalAlignment(HorizontalAlignment.Left)
+                .AutomationName(seen ? "Viewed. Select to unmark." : "Mark as viewed").Margin(0, 4, 0, 0));
+        }
+
         return Card(FlexColumn(rows.ToArray()) with { RowGap = 8 });
     }
 
