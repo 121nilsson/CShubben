@@ -23,10 +23,11 @@ sealed class ChangeMapPage : Component<PageContext>
         var ctx = Props;
         var pr = Resolve(ctx.Snapshot, ctx.SelectedId ?? AppOptions.SelectedPr);
         var live = !ctx.Services.ForcedDemo && ctx.Services.GitHub is not null && pr is not null;
-        var (selected, setSelected) = UseState<string?>(null, true);
+        var (selected, setSelected) = UseState<string?>(AppOptions.StartMember is { } member ? MemberPrefix + member : null, true);
         var (tick, setTick) = UseState(0, true);
         var (showAll, setShowAll) = UseState(false, true);
         var (windowWidth, _) = UseWindowSize();
+        var scroll = UseRef<ScrollView?>(null);
 
         var resource = UseResource<ChangeMapResult?>(
             async ct => live ? await ChangeMapLoader.LoadAsync(ctx.Services, pr!, ct) : ChangeMapLoader.Demo(),
@@ -56,7 +57,7 @@ sealed class ChangeMapPage : Component<PageContext>
         {
             // The selection names a layout position, so it is cleared when the view changes.
             void Toggle(bool all) { setSelected(null); setShowAll(all); }
-            content = Body(result, showAll, Toggle, selected, key => setSelected(key == selected ? null : key), windowWidth);
+            content = Body(result, showAll, Toggle, selected, key => setSelected(key == selected ? null : key), windowWidth, scroll);
         }
 
         return Grid(
@@ -70,27 +71,58 @@ sealed class ChangeMapPage : Component<PageContext>
     private static PullRequest? Resolve(HubSnapshot snap, string? id) =>
         (id is null ? null : snap.All.FirstOrDefault(p => p.Id == id)) ?? snap.Reviews.FirstOrDefault() ?? snap.Authored.FirstOrDefault();
 
-    private static Element Body(ChangeMapResult result, bool showAll, Action<bool> setShowAll, string? selected, Action<string> select, double windowWidth)
+    /// <summary>A selection by member name, from <c>--member</c>; resolved to a card once the map is laid out.</summary>
+    private const string MemberPrefix = "member:";
+
+    private static Element Body(
+        ChangeMapResult result, bool showAll, Action<bool> setShowAll, string? selected, Action<string> pick, double windowWidth, Ref<ScrollView?> scroll)
     {
         var full = result.Map;
         if (full.Nodes.Count == 0)
-            return FlexColumn(Summary(full), Kit.EmptyNote("No C# declarations changed in this pull request.")) with { RowGap = 12 };
+            return FlexColumn(Summary(full, null, _ => { }), Kit.EmptyNote("No C# declarations changed in this pull request.")) with { RowGap = 12 };
 
         // By default only what the change touches and the paths from entry points down to it; tests and unchanged context are counted, not
         // drawn. Everything folds the tests into one card, so they do not crowd the entry column. Interface hops are one card, and members no
         // call connects to are listed under the drawing instead of posing as entry points.
         var view = ChangeMapView.Build(full, showAll);
         var layout = GraphLayout.Layout(view.Graph);
+        if (selected is not null && selected.StartsWith(MemberPrefix, StringComparison.Ordinal))
+        {
+            selected = layout.Nodes.FirstOrDefault(n => n.Node.Current.Name == selected[MemberPrefix.Length..]) is { } named
+                ? FlowCanvas.NodePrefix + named.Node.Key
+                : null;
+        }
+
+        // Selecting from a chip, the side panel or the list under the drawing brings the card into view; a card already in view stays put.
+        void Select(string key)
+        {
+            pick(key);
+            if (key.StartsWith(FlowCanvas.NodePrefix, StringComparison.Ordinal)
+                && layout.Nodes.FirstOrDefault(n => n.Node.Key == key[FlowCanvas.NodePrefix.Length..]) is { } card)
+            {
+                FlowPanning.Reveal(scroll.Current, card.X, card.Y, card.Width, card.Height);
+            }
+            else if (key.StartsWith(FlowCanvas.EdgePrefix, StringComparison.Ordinal) && int.TryParse(key[FlowCanvas.EdgePrefix.Length..], out var index)
+                && index >= 0 && index < layout.Edges.Count)
+            {
+                var middle = layout.Edges[index].Middle;
+                FlowPanning.Reveal(scroll.Current, middle.X - 16, middle.Y - 16, 32, 32);
+            }
+        }
         var drawing = layout.Nodes.Count == 0
             ? Kit.EmptyNote("No calls between the changed members.")
-            : Border(FlowCanvas.Build(layout, view.Signals, selected, select)).Padding(8)
+            : Border(FlowCanvas.Build(layout, view.Signals, selected, Select)).Padding(8)
                 .HorizontalAlignment(HorizontalAlignment.Left).VerticalAlignment(VerticalAlignment.Top);
         // Keyed by the view, so switching it mounts a fresh scroller that fits the new map.
         var flow = Border(ScrollView(drawing)
                 .ContentOrientation(ScrollingContentOrientation.Both)
                 .ZoomMode(ScrollingZoomMode.Enabled).ZoomRange(0.4, 2.0)
                 .HorizontalScrollMode(ScrollingScrollMode.Auto).VerticalScrollMode(ScrollingScrollMode.Auto)
-                .OnMount(FlowPanning.Attach))
+                .OnMount(element =>
+                {
+                    FlowPanning.Attach(element);
+                    scroll.Current = element as ScrollView;
+                }))
             .Background(Theme.LayerFill).CornerRadius(8).BorderBrush(Theme.CardStroke).BorderThickness(1)
             .WithKey(showAll ? "map-all" : "map-focused");
         var canvas = view.Loose.Count == 0
@@ -99,8 +131,8 @@ sealed class ChangeMapPage : Component<PageContext>
                 columns: [GridSize.Star()],
                 rows: [GridSize.Star(), GridSize.Auto],
                 flow.Grid(row: 0),
-                LooseTray.Build(view.Loose, selected, select).Margin(0, 8, 0, 0).Grid(row: 1));
-        var details = ScrollView(Details(result, layout, view, selected, select));
+                LooseTray.Build(view.Loose, selected, Select).Margin(0, 8, 0, 0).Grid(row: 1));
+        var details = ScrollView(Details(result, layout, view, selected, Select));
 
         // Side by side when there is room; on a narrow window the details go under the drawing.
         var board = windowWidth >= 1100
@@ -118,7 +150,7 @@ sealed class ChangeMapPage : Component<PageContext>
         return Grid(
             columns: [GridSize.Star()],
             rows: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
-            Summary(full).Grid(row: 0),
+            Summary(full, layout, Select).Grid(row: 0),
             Toolbar(full, view, showAll, setShowAll).Margin(0, 12, 0, 0).Grid(row: 1),
             board.Margin(0, 8, 0, 0).Grid(row: 2));
     }
@@ -147,7 +179,7 @@ sealed class ChangeMapPage : Component<PageContext>
             toggle.Margin(12, 0, 0, 0).VerticalAlignment(VerticalAlignment.Center).Grid(column: 1));
     }
 
-    private static Element Summary(ChangeMap map)
+    private static Element Summary(ChangeMap map, FlowLayout? layout, Action<string> select)
     {
         var entries = map.AffectedEntries.Select(n => n.Current.Entry!.Label).Distinct().ToArray();
         var added = map.Edges.Count(e => e.Change == ChangeKind.Added);
@@ -155,8 +187,19 @@ sealed class ChangeMapPage : Component<PageContext>
         var members = map.ChangedNodes.Count();
 
         var chips = new List<Element>();
-        foreach (var entry in entries) chips.Add(Border(TextBlock(entry).FontFamily("Cascadia Mono, Consolas").FontSize(12).Foreground(Theme.AccentText))
-            .Background(Theme.SubtleFill).CornerRadius(10).Padding(8, 2).WithKey("entry-" + entry));
+        foreach (var entry in entries)
+        {
+            var chip = Border(TextBlock(entry).FontFamily("Cascadia Mono, Consolas").FontSize(12).Foreground(Theme.AccentText))
+                .Background(Theme.SubtleFill).CornerRadius(10).Padding(8, 2);
+
+            // A chip whose entry point is drawn is the way to it: it selects the card, which lights its flow and scrolls it into view.
+            var card = layout?.Nodes.FirstOrDefault(n => n.Node.Current.Entry?.Label == entry);
+            chips.Add(card is null
+                ? (Element)chip.WithKey("entry-" + entry)
+                : Button(chip, () => select(FlowCanvas.NodePrefix + card.Node.Key)).SubtleButton().Padding(0).BorderThickness(0).MinWidth(0).MinHeight(0)
+                    .AutomationName("Show " + entry + " in the map").ToolTip("Show in the map").WithKey("entry-" + entry));
+        }
+
         if (entries.Length == 0) chips.Add(Kit.Muted("No HTTP endpoint or message consumer reaches the changed code in the analyzed projects."));
 
         // Two rows: what changed (with the range and coverage on the right), then what it reaches.

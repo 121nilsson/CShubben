@@ -12,8 +12,9 @@ namespace Cshubben.Ui.ChangeMaps;
 
 /// <summary>
 /// Draws a laid-out flow. Cards stay on the plain card surface; a change shows as a stripe in the diff colour on the left edge, the way a
-/// diff marks a line. New calls are green, removed calls red and dashed, the rest thin and grey. Selecting a card or a call lights up its
-/// calls and fades the rest. Pure function of the layout and the selection.
+/// diff marks a line. New calls are green, removed calls red and dashed, the rest thin and grey. Selecting a card or a call lights up the
+/// route through it, from the entry points to what it reaches, and fades the other calls; the other cards only step back a little, so they
+/// stay readable. Pure function of the layout and the selection.
 /// </summary>
 static class FlowCanvas
 {
@@ -25,14 +26,14 @@ static class FlowCanvas
         var focus = Focus(layout, selected);
         var children = new List<Element>();
         for (var i = 0; i < layout.Edges.Count; i++)
-            children.AddRange(Edge(layout.Edges[i], selected == EdgePrefix + i, focus is null || focus.Value.Edges.Contains(i)));
+            children.AddRange(Edge(layout.Edges[i], selected == EdgePrefix + i, focus is null || focus.Edges.Contains(i), focus is not null));
         foreach (var node in layout.Nodes)
-            children.Add(Node(node, signals.GetValueOrDefault(node.Node.Key), selected == NodePrefix + node.Node.Key, focus is null || focus.Value.Nodes.Contains(node.Node.Key), select));
+            children.Add(Node(node, signals.GetValueOrDefault(node.Node.Key), selected == NodePrefix + node.Node.Key, focus is null || focus.Nodes.Contains(node.Node.Key), select));
         for (var i = 0; i < layout.Edges.Count; i++)
         {
-            // Dots only where there is something to look at: changed calls, and every call of the selection.
+            // Dots only where there is something to look at: changed calls, and the calls that touch the selection itself.
             var edge = layout.Edges[i].Edge;
-            if (edge.Change != ChangeKind.Unchanged || (focus is not null && focus.Value.Edges.Contains(i)))
+            if (edge.Change != ChangeKind.Unchanged || (focus is not null && focus.Direct.Contains(i)))
                 children.Add(CallDot(layout, i, selected == EdgePrefix + i, select));
         }
 
@@ -66,50 +67,34 @@ static class FlowCanvas
     public static string ProjectName(string project) =>
         project == ProjectScope.RootProject ? "" : Path.GetFileNameWithoutExtension(project);
 
-    /// <summary>The cards and calls around the selection, or null when nothing is selected.</summary>
-    private static (HashSet<string> Nodes, HashSet<int> Edges)? Focus(FlowLayout layout, string? selected)
+    /// <summary>The route through the selection (see <see cref="FlowTrace"/>), or null when nothing on the canvas is selected.</summary>
+    private static TracedPath? Focus(FlowLayout layout, string? selected)
     {
         if (selected is null) return null;
-        var nodes = new HashSet<string>(StringComparer.Ordinal);
-        var edges = new HashSet<int>();
+        var edges = layout.Edges.Select(e => e.Edge).ToArray();
         if (selected.StartsWith(NodePrefix, StringComparison.Ordinal))
         {
-            var key = selected[NodePrefix.Length..];
-
             // A member picked from the list under the drawing is not on the canvas: nothing to light up, so nothing fades.
-            if (!layout.Nodes.Any(n => n.Node.Key == key)) return null;
-            nodes.Add(key);
-            for (var i = 0; i < layout.Edges.Count; i++)
-            {
-                var e = layout.Edges[i].Edge;
-                if (e.FromKey != key && e.ToKey != key) continue;
-                edges.Add(i);
-                nodes.Add(e.FromKey);
-                nodes.Add(e.ToKey);
-            }
-        }
-        else if (selected.StartsWith(EdgePrefix, StringComparison.Ordinal) && int.TryParse(selected[EdgePrefix.Length..], out var index)
-                 && index >= 0 && index < layout.Edges.Count)
-        {
-            edges.Add(index);
-            nodes.Add(layout.Edges[index].Edge.FromKey);
-            nodes.Add(layout.Edges[index].Edge.ToKey);
-        }
-        else
-        {
-            return null;
+            var key = selected[NodePrefix.Length..];
+            return layout.Nodes.Any(n => n.Node.Key == key) ? FlowTrace.Node(edges, key) : null;
         }
 
-        return (nodes, edges);
+        return selected.StartsWith(EdgePrefix, StringComparison.Ordinal) && int.TryParse(selected[EdgePrefix.Length..], out var index)
+            && index >= 0 && index < edges.Length
+            ? FlowTrace.Edge(edges, index)
+            : null;
     }
 
-    private static IEnumerable<Element> Edge(PlacedEdge placed, bool selected, bool lit)
+    private static IEnumerable<Element> Edge(PlacedEdge placed, bool selected, bool lit, bool tracing)
     {
         var edge = placed.Edge;
         var changed = edge.Change != ChangeKind.Unchanged;
         var thickness = changed ? 2.0 : 1.0;
         if (selected) thickness += 1;
-        var opacity = !lit ? 0.18 : changed ? 1 : 0.5;
+
+        // An unchanged call is quiet until it is part of the traced route; then it has to carry the eye along it.
+        if (tracing && lit && !changed) thickness = 1.5;
+        var opacity = !lit ? 0.18 : changed || tracing ? 1 : 0.5;
         var brush = GitHubStyle.Fg(ToneOf(edge.Change));
         var curve = Path2D().Stroke(brush).StrokeThickness(thickness).StrokeEndLineCap(PenLineCap.Round).StrokeStartLineCap(PenLineCap.Round)
             .Opacity(opacity)
@@ -224,7 +209,7 @@ static class FlowCanvas
             .Background(Theme.CardBackground)
             .BorderBrush(selected ? Theme.Accent : Theme.CardStroke)
             .BorderThickness(inset)
-            .Opacity(lit ? 1 : 0.6);
+            .Opacity(lit ? 1 : 0.8);
 
         var label = (isTests ? d.Name : d.DisplayName) + (word is null ? "" : ", " + word) + (d.Entry is { } e ? ", " + e.Label : "");
         return Button(card, () => select(NodePrefix + node.Key)).SubtleButton().Padding(0).BorderThickness(0)

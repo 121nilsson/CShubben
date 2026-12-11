@@ -15,6 +15,23 @@ static class FlowPanning
     /// <summary>The smallest zoom a map opens at; smaller than this the card text stops being readable.</summary>
     private const double MinFit = 0.85;
 
+    /// <summary>
+    /// Scrolls so a part of the drawing (in unzoomed drawing units) is in the middle of the view, unless all of it is already showing: a
+    /// card the reader just clicked should not jump, one picked from a list or a chip should come to them.
+    /// </summary>
+    public static void Reveal(ScrollView? scroll, double x, double y, double width, double height)
+    {
+        if (scroll is null || scroll.ViewportWidth <= 0) return;
+        var zoom = scroll.ZoomFactor;
+        var (left, top, right, bottom) = (x * zoom, y * zoom, (x + width) * zoom, (y + height) * zoom);
+        var visible = left >= scroll.HorizontalOffset && right <= scroll.HorizontalOffset + scroll.ViewportWidth
+            && top >= scroll.VerticalOffset && bottom <= scroll.VerticalOffset + scroll.ViewportHeight;
+        if (visible) return;
+        scroll.ScrollTo(
+            Math.Max(0, (left + right) / 2 - scroll.ViewportWidth / 2),
+            Math.Max(0, (top + bottom) / 2 - scroll.ViewportHeight / 2));
+    }
+
     public static void Attach(FrameworkElement element)
     {
         if (element is not ScrollView scroll) return;
