@@ -1,6 +1,9 @@
 namespace Cshubben.Core.Features.ChangeMap;
 
-/// <summary>A fixed change map for demo mode and screenshots: a redirected call, a changed interface, a new and a dropped dependency.</summary>
+/// <summary>
+/// A fixed change map for demo mode and screenshots: a redirected call, a changed interface, a new and a dropped dependency, and a new
+/// options type nothing in the map calls.
+/// </summary>
 public static class ChangeMapDemo
 {
     private const string Api = "src/Binders.Api/Binders.Api.csproj";
@@ -111,6 +114,15 @@ public static class ChangeMapDemo
         var publisher = D("Binders.Infrastructure.AuditPublisher.PublishChangedAsync(Binders.Domain.Binder)", DeclarationKind.Method, "PublishChangedAsync", "Binders.Infrastructure.AuditPublisher", Infra,
             "Task AuditPublisher.PublishChangedAsync(Binder binder)", "src/Binders.Infrastructure/AuditPublisher.cs", 21);
 
+        // A new type and its properties: part of the change, but no call in the map touches them.
+        const string optionsFile = "src/Binders.Infrastructure/AuditOptions.cs";
+        var options = new Declaration(Infra + "|T:Binders.Infrastructure.AuditOptions", DeclarationKind.Class, "AuditOptions", "Binders.Infrastructure", Infra,
+            "class AuditOptions", "public", optionsFile, new LineSpan(5, 12), null);
+        var topic = D("Binders.Infrastructure.AuditOptions.Topic", DeclarationKind.Property, "Topic", "Binders.Infrastructure.AuditOptions", Infra,
+            "string AuditOptions.Topic", optionsFile, 7);
+        var retries = D("Binders.Infrastructure.AuditOptions.MaxPublishRetries", DeclarationKind.Property, "MaxPublishRetries", "Binders.Infrastructure.AuditOptions", Infra,
+            "int AuditOptions.MaxPublishRetries", optionsFile, 9);
+
         var nodes = new[]
         {
             new FlowNode(endpoint.Id, endpoint, endpoint, ChangeKind.Modified, false, 2, 1),
@@ -120,6 +132,9 @@ public static class ChangeMapDemo
             new FlowNode(repository.Id, repository, repository, ChangeKind.Unchanged, false),
             new FlowNode(legacy.Id, legacy, legacy, ChangeKind.Unchanged, false),
             new FlowNode(publisher.Id, null, publisher, ChangeKind.Added, false, 3),
+            new FlowNode(options.Id, null, options, ChangeKind.Added, false, 8),
+            new FlowNode(topic.Id, null, topic, ChangeKind.Added, false, 1),
+            new FlowNode(retries.Id, null, retries, ChangeKind.Added, false, 1),
         };
 
         static CodeLocation B(string file, int line) => new(Side.Base, file, line);

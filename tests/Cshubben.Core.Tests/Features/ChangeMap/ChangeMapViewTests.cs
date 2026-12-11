@@ -159,8 +159,11 @@ public class ChangeMapViewTests
         Assert.Equal("IBinderService", service.Via?.ShortContainer);
         Assert.True(service.SignatureChanged);
         Assert.Equal(2, view.Graph.Edges.Count(e => e.ToKey == service.Key));
-        Assert.Empty(view.Loose);
-        Assert.Equal(view.Graph.Nodes.Count, view.Shown);
+        var options = Assert.Single(view.Loose);
+        Assert.Equal("AuditOptions", options.Title);
+        Assert.NotNull(options.Type);
+        Assert.Equal(new[] { "Topic", "MaxPublishRetries" }, options.Members.Select(m => m.Current.Name).ToArray());
+        Assert.Equal(view.Graph.Nodes.Count + 3, view.Shown);
     }
 
     [Fact]
