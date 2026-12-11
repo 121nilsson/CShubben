@@ -76,19 +76,23 @@ sealed class ChangeMapPage : Component<PageContext>
         if (full.Nodes.Count == 0)
             return FlexColumn(Summary(full), Kit.EmptyNote("No C# declarations changed in this pull request.")) with { RowGap = 12 };
 
-        // By default only what the change touches and the paths from entry points down to it; tests and unchanged context are counted, not drawn.
+        // By default only what the change touches and the paths from entry points down to it; tests and unchanged context are counted, not
+        // drawn. Everything folds the tests into one card, so they do not crowd the entry column.
         var focused = ChangeMapFocus.Focus(full);
-        var map = showAll ? full : focused.Map;
+        var grouped = ChangeMapFocus.GroupTests(full);
+        var map = showAll ? grouped.Map : focused.Map;
         var layout = GraphLayout.Layout(map);
         var drawing = Border(FlowCanvas.Build(layout, selected, select)).Padding(8)
             .HorizontalAlignment(HorizontalAlignment.Left).VerticalAlignment(VerticalAlignment.Top);
+        // Keyed by the view, so switching it mounts a fresh scroller that fits the new map.
         var canvas = Border(ScrollView(drawing)
                 .ContentOrientation(ScrollingContentOrientation.Both)
                 .ZoomMode(ScrollingZoomMode.Enabled).ZoomRange(0.4, 2.0)
                 .HorizontalScrollMode(ScrollingScrollMode.Auto).VerticalScrollMode(ScrollingScrollMode.Auto)
                 .OnMount(FlowPanning.Attach))
-            .Background(Theme.LayerFill).CornerRadius(8).BorderBrush(Theme.CardStroke).BorderThickness(1);
-        var details = ScrollView(Details(result, layout, selected, select));
+            .Background(Theme.LayerFill).CornerRadius(8).BorderBrush(Theme.CardStroke).BorderThickness(1)
+            .WithKey(showAll ? "map-all" : "map-focused");
+        var details = ScrollView(Details(result, layout, grouped.Tests, selected, select));
 
         // Side by side when there is room; on a narrow window the details go under the drawing.
         var board = windowWidth >= 1100
@@ -113,19 +117,26 @@ sealed class ChangeMapPage : Component<PageContext>
 
     private static Element Toolbar(ChangeMap full, FocusedMap focused, bool showAll, Action<bool> setShowAll)
     {
-        var shown = showAll ? full.Nodes.Count : focused.Map.Nodes.Count;
-        var hidden = new List<string>();
-        if (!showAll && focused.HiddenTests > 0) hidden.Add(focused.HiddenTests + (focused.HiddenTests == 1 ? " test" : " tests"));
-        if (!showAll && focused.HiddenContext > 0) hidden.Add(focused.HiddenContext + " unchanged");
-        var text = "Showing " + shown + " of " + full.Nodes.Count + " members" + (hidden.Count > 0 ? " · hidden: " + string.Join(", ", hidden) : "")
-            + " · drag or middle-click to pan, Ctrl+wheel to zoom";
+        var parts = new List<string>();
+        if (showAll)
+        {
+            parts.Add("All " + full.Nodes.Count + " members");
+        }
+        else
+        {
+            parts.Add(focused.Map.Nodes.Count + " of " + full.Nodes.Count + " members");
+            if (focused.HiddenTests > 0) parts.Add(focused.HiddenTests + (focused.HiddenTests == 1 ? " test hidden" : " tests hidden"));
+            if (focused.HiddenContext > 0) parts.Add(focused.HiddenContext + " unchanged hidden");
+        }
+
         var toggle = focused.Hidden == 0 ? (Element)TextBlock("") :
-            ToggleSwitch(showAll, setShowAll, "Show everything", "Show everything", "Show tests and unchanged context");
+            ToggleSwitch(showAll, setShowAll, "Show tests and unchanged", "Show tests and unchanged").AutomationName("Show tests and unchanged members");
         return Grid(
             columns: [GridSize.Star(), GridSize.Auto],
             rows: [GridSize.Auto],
-            Kit.Muted(text).TextTrimming(TextTrimming.CharacterEllipsis).VerticalAlignment(VerticalAlignment.Center).Grid(column: 0),
-            toggle.Margin(12, 0, 0, 0).Grid(column: 1));
+            Kit.Muted(string.Join(" · ", parts)).TextTrimming(TextTrimming.CharacterEllipsis).VerticalAlignment(VerticalAlignment.Center)
+                .ToolTip("Drag empty space or use the middle button to pan, Shift+wheel to scroll sideways, Ctrl+wheel to zoom").Grid(column: 0),
+            toggle.Margin(12, 0, 0, 0).VerticalAlignment(VerticalAlignment.Center).Grid(column: 1));
     }
 
     private static Element Summary(ChangeMap map)
@@ -140,16 +151,34 @@ sealed class ChangeMapPage : Component<PageContext>
             .Background(Theme.SubtleFill).CornerRadius(10).Padding(8, 2).WithKey("entry-" + entry));
         if (entries.Length == 0) chips.Add(Kit.Muted("No HTTP endpoint or message consumer reaches the changed code in the analyzed projects."));
 
-        var counts = FlexRow(
-            Kit.Pill(members + (members == 1 ? " member changed" : " members changed"), members > 0 ? Tone.Warning : Tone.Neutral),
-            Kit.Pill(added + (added == 1 ? " new call" : " new calls"), added > 0 ? Tone.Success : Tone.Neutral),
-            Kit.Pill(removed + (removed == 1 ? " removed call" : " removed calls"), removed > 0 ? Tone.Danger : Tone.Neutral)) with { ColumnGap = 6, Wrap = FlexWrap.Wrap, RowGap = 4 };
+        // Two rows: what changed (with the range and coverage on the right), then what it reaches.
+        var counts = HStack(8,
+            Count(members, members == 1 ? "member changed" : "members changed", Tone.Warning),
+            Kit.Muted("·").VerticalAlignment(VerticalAlignment.Center),
+            Count(added, added == 1 ? "call added" : "calls added", Tone.Success),
+            Kit.Muted("·").VerticalAlignment(VerticalAlignment.Center),
+            Count(removed, "removed", Tone.Danger));
+        var changes = Grid(
+            [GridSize.Auto, GridSize.Star()], [GridSize.Auto],
+            counts.Grid(column: 0),
+            Kit.Muted(RangeText(map.Range) + " · " + CoverageText(map.Coverage)).TextTrimming(TextTrimming.CharacterEllipsis)
+                .HorizontalAlignment(HorizontalAlignment.Right).VerticalAlignment(VerticalAlignment.Center).Margin(24, 0, 0, 0).Grid(column: 1));
+        var reaches = FlexRow(new Element[] { Label("Reaches").VerticalAlignment(VerticalAlignment.Center).Margin(0, 0, 6, 0) }.Concat(chips).ToArray())
+            with { ColumnGap = 6, RowGap = 4, Wrap = FlexWrap.Wrap };
 
-        return Card(FlexColumn(
-            FlexRow(Kit.SectionLabel("Reaches"), FlexRow(chips.ToArray()) with { ColumnGap = 6, RowGap = 4, Wrap = FlexWrap.Wrap }) with { ColumnGap = 10, Wrap = FlexWrap.Wrap, RowGap = 4 },
-            counts,
-            Kit.Muted(RangeText(map.Range) + " · " + CoverageText(map.Coverage))) with { RowGap = 8 });
+        return Card(VStack(12, changes, reaches));
     }
+
+    /// <summary>A count in the colour of what it counts, its words quiet; grey when it is zero.</summary>
+    private static Element Count(int value, string words, Tone tone) =>
+        HStack(4,
+            TextBlock(value.ToString(System.Globalization.CultureInfo.InvariantCulture)).FontSize(13).SemiBold()
+                .Foreground(value > 0 ? Kit.Fg(tone) : Theme.SecondaryText),
+            TextBlock(words).FontSize(13).Foreground(Theme.SecondaryText));
+
+    /// <summary>A small sentence-case label for a group in this page.</summary>
+    private static TextBlockElement Label(string text) =>
+        TextBlock(text).FontSize(12).SemiBold().Foreground(Theme.SecondaryText);
 
     private static string RangeText(ChangeRange range) =>
         (range.Kind == ChangeRangeKind.MergeBase ? "Merge base " : "Since ") + range.BaseSha[..7] + " → head " + range.HeadSha[..7];
@@ -167,7 +196,7 @@ sealed class ChangeMapPage : Component<PageContext>
         return string.Join(" · ", parts);
     }
 
-    private static Element Details(ChangeMapResult result, FlowLayout layout, string? selected, Action<string> select)
+    private static Element Details(ChangeMapResult result, FlowLayout layout, IReadOnlyList<FlowNode> tests, string? selected, Action<string> select)
     {
         if (selected is not null && selected.StartsWith(FlowCanvas.EdgePrefix, StringComparison.Ordinal)
             && int.TryParse(selected[FlowCanvas.EdgePrefix.Length..], out var index) && index >= 0 && index < layout.Edges.Count)
@@ -175,11 +204,12 @@ sealed class ChangeMapPage : Component<PageContext>
 
         if (selected is not null && selected.StartsWith(FlowCanvas.NodePrefix, StringComparison.Ordinal)
             && layout.Nodes.FirstOrDefault(n => n.Node.Key == selected[FlowCanvas.NodePrefix.Length..]) is { } node)
-            return NodeDetails(result, layout, node.Node, select);
+            return node.Node.Key == ChangeMapFocus.TestsKey ? TestsDetails(layout, node.Node, tests, select) : NodeDetails(result, layout, node.Node, select);
 
         return Card(FlexColumn(
             TextBlock("Reading the map").FontSize(14).SemiBold(),
-            Kit.Muted("Entry points are on the left; each column is one call further in. Select a card or a dot on a line to see the code."),
+            Kit.Muted("Entry points are on the left; each column is one call further in. Select a card or a dot on a line to see the code.")
+                .TextWrapping(TextWrapping.Wrap),
             Legend("+", Tone.Success, "A call the pull request adds"),
             Legend("−", Tone.Danger, "A call the pull request removes (dashed)"),
             Legend("◇", Tone.Neutral, "An interface member and its implementation (dotted)"),
@@ -190,7 +220,7 @@ sealed class ChangeMapPage : Component<PageContext>
         FlexRow(
             FlowCanvas.Tint(Border(TextBlock(symbol).FontSize(12).SemiBold().Foreground(GitHubStyle.Fg(tone)).HorizontalAlignment(HorizontalAlignment.Center))
                 .Size(20, 20).CornerRadius(10).BorderBrush(Theme.CardStroke).BorderThickness(1), tone),
-            Kit.Muted(text).VerticalAlignment(VerticalAlignment.Center)) with { ColumnGap = 8 };
+            Kit.Muted(text).TextWrapping(TextWrapping.Wrap).VerticalAlignment(VerticalAlignment.Center)) with { ColumnGap = 8 };
 
     private static Element EdgeDetails(ChangeMapResult result, FlowLayout layout, FlowEdge edge, Action<string> select)
     {
@@ -231,20 +261,26 @@ sealed class ChangeMapPage : Component<PageContext>
     private static Element NodeDetails(ChangeMapResult result, FlowLayout layout, FlowNode node, Action<string> select)
     {
         var d = node.Current;
-        var tone = node.SignatureChanged ? Tone.Danger : FlowCanvas.ToneOf(node.Change);
+        var tone = FlowCanvas.ToneOf(node);
+        var meta = string.Join(" · ", new[] { d.ShortContainer, FlowCanvas.ProjectName(d.Project), d.Kind.ToString().ToLowerInvariant() }.Where(s => s.Length > 0));
+        var change = node.Change switch
+        {
+            ChangeKind.Added => "Added",
+            ChangeKind.Removed => "Removed",
+            ChangeKind.Modified => node.SignatureChanged ? "Signature changed" : "Body changed",
+            _ => null,
+        };
         var rows = new List<Element>
         {
-            TextBlock(d.DisplayName).FontSize(15).SemiBold().TextWrapping(TextWrapping.Wrap),
-            Kit.Muted(string.Join(" · ", new[] { d.Kind.ToString().ToLowerInvariant(), FlowCanvas.ProjectName(d.Project) }.Where(s => s.Length > 0))),
+            FlexColumn(
+                TextBlock(d.Name).FontSize(16).SemiBold().TextWrapping(TextWrapping.Wrap),
+                FlexRow(
+                    Kit.Muted(meta).TextWrapping(TextWrapping.Wrap),
+                    change is null ? null : TextBlock(change).FontSize(12).SemiBold().Foreground(Kit.Fg(tone))) with { ColumnGap = 8, Wrap = FlexWrap.Wrap })
+                with { RowGap = 2 },
         };
-        if (d.Entry is { } entry) rows.Add(Kit.Pill(entry.Label, Tone.Accent));
-        if (node.Change != ChangeKind.Unchanged)
-            rows.Add(Kit.Pill(node.Change switch
-            {
-                ChangeKind.Added => "Added by this pull request",
-                ChangeKind.Removed => "Removed by this pull request",
-                _ => node.SignatureChanged ? "Signature changed" : "Body changed",
-            }, tone));
+        if (d.Entry is { } entry)
+            rows.Add(TextBlock(entry.Label).FontFamily("Cascadia Mono, Consolas").FontSize(12).Foreground(Theme.AccentText).TextWrapping(TextWrapping.Wrap));
 
         if (node.SignatureChanged && node.Base is not null && node.Head is not null)
         {
@@ -256,25 +292,71 @@ sealed class ChangeMapPage : Component<PageContext>
             rows.Add(Signature(null, d.Signature, Tone.Neutral));
         }
 
-        var outgoing = layout.Edges.Select((e, i) => (e.Edge, i)).Where(p => p.Edge.FromKey == node.Key || p.Edge.ToKey == node.Key).ToArray();
-        if (outgoing.Length > 0)
-        {
-            rows.Add(Kit.SectionLabel("Calls"));
-            foreach (var (edge, i) in outgoing)
-            {
-                var other = layout.Nodes.First(n => n.Node.Key == (edge.FromKey == node.Key ? edge.ToKey : edge.FromKey)).Node.Current;
-                var arrow = edge.FromKey == node.Key ? "→ " : "← ";
-                var text = arrow + other.DisplayName + edge.Change switch { ChangeKind.Added => "  (new)", ChangeKind.Removed => "  (removed)", _ => "" };
-                rows.Add(Button(TextBlock(text).FontSize(12).Foreground(Kit.Fg(FlowCanvas.ToneOf(edge.Change))).TextTrimming(TextTrimming.CharacterEllipsis),
-                        () => select(FlowCanvas.EdgePrefix + i))
-                    .SubtleButton().HorizontalAlignment(HorizontalAlignment.Stretch).HorizontalContentAlignment(HorizontalAlignment.Left)
-                    .AutomationName(text.Trim()).WithKey("link-" + i));
-            }
-        }
+        var edges = layout.Edges.Select((e, i) => (e.Edge, Index: i)).ToArray();
+        rows.Add(CallList("Called by", edges.Where(p => p.Edge.ToKey == node.Key).Select(p => (p.Edge, p.Index, p.Edge.FromKey)), layout, select));
+        rows.Add(CallList("Calls", edges.Where(p => p.Edge.FromKey == node.Key).Select(p => (p.Edge, p.Index, p.Edge.ToKey)), layout, select));
 
         var location = node.Head is { } head ? new CodeLocation(Side.Head, head.File, head.Span.Start) : new CodeLocation(Side.Base, node.Base!.File, node.Base.Span.Start);
         rows.Add(Component<SourcePeek, SourcePeekProps>(new SourcePeekProps(result, location, tone)).WithKey("peek-node-" + node.Key));
         return Card(FlexColumn(rows.ToArray()) with { RowGap = 8 });
+    }
+
+    /// <summary>
+    /// The calls on one side of a card: the member's name first, its class after it in grey, and the diff stripe on the left when the call
+    /// was added or removed. Each row opens that call.
+    /// </summary>
+    private static Element? CallList(string title, IEnumerable<(FlowEdge Edge, int Index, string OtherKey)> calls, FlowLayout layout, Action<string> select)
+    {
+        var list = calls.ToArray();
+        if (list.Length == 0) return null;
+        var rows = new List<Element> { Label(title + " (" + list.Length + ")").Margin(0, 8, 0, 2) };
+        foreach (var (edge, index, otherKey) in list)
+        {
+            var other = layout.Nodes.First(n => n.Node.Key == otherKey).Node.Current;
+            var isTests = otherKey == ChangeMapFocus.TestsKey;
+            var state = edge.Change switch { ChangeKind.Added => "new", ChangeKind.Removed => "removed", _ => null };
+            var stripe = state is null ? Border(TextBlock("")) : Border(TextBlock("")).Background(Kit.Fg(FlowCanvas.ToneOf(edge.Change))).CornerRadius(1.5);
+            var name = TextBlock(other.Name).FontSize(12).SemiBold().TextTrimming(TextTrimming.CharacterEllipsis).MaxWidth(220);
+            if (edge.Change == ChangeKind.Removed) name = name.TextDecorations(Windows.UI.Text.TextDecorations.Strikethrough);
+            var row = Grid(
+                [GridSize.Px(3), GridSize.Auto, GridSize.Star()], [GridSize.Auto],
+                stripe.Margin(0, 2, 0, 2).Grid(column: 0),
+                name.Margin(8, 0, 0, 0).Grid(column: 1),
+                Kit.Muted(isTests ? "" : other.ShortContainer).TextTrimming(TextTrimming.CharacterEllipsis).Margin(6, 0, 0, 0).Grid(column: 2));
+            var label = (state is null ? "" : state + " call: ") + (isTests ? other.Name : other.DisplayName);
+            rows.Add(Button(row, () => select(FlowCanvas.EdgePrefix + index))
+                .SubtleButton().Padding(4, 4).HorizontalAlignment(HorizontalAlignment.Stretch).HorizontalContentAlignment(HorizontalAlignment.Stretch)
+                .AutomationName(label).ToolTip(isTests ? other.Name : other.DisplayName).WithKey("call-" + index));
+        }
+
+        return FlexColumn(rows.ToArray()) with { RowGap = 0 };
+    }
+
+    private static Element TestsDetails(FlowLayout layout, FlowNode node, IReadOnlyList<FlowNode> tests, Action<string> select)
+    {
+        var rows = new List<Element>
+        {
+            TextBlock(node.Current.Name).FontSize(16).SemiBold(),
+            Kit.Muted("Folded into one card so they do not crowd the entry points. The lines show the members they call.").TextWrapping(TextWrapping.Wrap),
+        };
+        var edges = layout.Edges.Select((e, i) => (e.Edge, Index: i)).Where(p => p.Edge.FromKey == node.Key).Select(p => (p.Edge, p.Index, p.Edge.ToKey));
+        rows.Add(CallList("Calls", edges, layout, select));
+
+        rows.Add(Label("Tests (" + tests.Count + ")").Margin(0, 8, 0, 2));
+        foreach (var test in tests.OrderBy(t => t.Current.Container, StringComparer.Ordinal).ThenBy(t => t.Current.Name, StringComparer.Ordinal))
+        {
+            var word = FlowCanvas.ChangeWord(test);
+            rows.Add(Grid(
+                    [GridSize.Star(), GridSize.Auto], [GridSize.Auto],
+                    FlexColumn(
+                        TextBlock(test.Current.Name).FontSize(12).TextTrimming(TextTrimming.CharacterEllipsis),
+                        Kit.Muted(test.Current.ShortContainer).TextTrimming(TextTrimming.CharacterEllipsis)).Grid(column: 0),
+                    (word is null ? (Element)TextBlock("") : TextBlock(word).FontSize(12).SemiBold().Foreground(Kit.Fg(FlowCanvas.ToneOf(test))).Margin(8, 0, 0, 0))
+                        .Grid(column: 1))
+                .ToolTip(test.Current.DisplayName).Margin(4, 2).WithKey("test-" + test.Key));
+        }
+
+        return Card(FlexColumn(rows.ToArray()) with { RowGap = 4 });
     }
 
     private static Element NodeLink(FlowNode node, Action<string> select) =>

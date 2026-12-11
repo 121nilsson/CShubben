@@ -6,6 +6,9 @@ public sealed record FocusedMap(ChangeMap Map, int HiddenTests, int HiddenContex
     public int Hidden => HiddenTests + HiddenContext;
 }
 
+/// <summary>A change map whose tests are folded into one card; <paramref name="Tests"/> are the members behind it.</summary>
+public sealed record GroupedMap(ChangeMap Map, IReadOnlyList<FlowNode> Tests);
+
 /// <summary>
 /// The default view of a change map. Keeps the changed members, both ends of every added or removed call, and the unchanged members on a
 /// path from an entry point down to a change (so "which endpoint reaches this" stays visible). Drops tests (as callers they are noise) and
@@ -58,6 +61,31 @@ public static class ChangeMapFocus
         var kept = map.Edges.Where(e => keep.Contains(e.FromKey) && keep.Contains(e.ToKey)).ToArray();
         var hidden = map.HiddenCallers.Where(h => keep.Contains(h.Key)).ToDictionary(h => h.Key, h => h.Value, StringComparer.Ordinal);
         return new FocusedMap(map with { Nodes = nodes, Edges = kept, HiddenCallers = hidden }, tests.Count, active.Count - nodes.Length);
+    }
+
+    /// <summary>The key of the card that stands for all tests in <see cref="GroupTests"/>.</summary>
+    public const string TestsKey = "group:tests";
+
+    /// <summary>
+    /// The full map with every test folded into one card, so tests do not crowd the entry column with a line each. The card calls each member
+    /// any test calls, once, as an unchanged call: tests show what is covered, the change itself is elsewhere. Pure.
+    /// </summary>
+    public static GroupedMap GroupTests(ChangeMap map)
+    {
+        var tests = map.Nodes.Where(n => IsTest(n.Current)).ToArray();
+        if (tests.Length == 0) return new GroupedMap(map, tests);
+
+        var keys = tests.Select(n => n.Key).ToHashSet(StringComparer.Ordinal);
+        var group = new Declaration(TestsKey, DeclarationKind.Class, tests.Length == 1 ? "1 test" : tests.Length + " tests", "", ProjectScope.RootProject,
+            "", "", "", new LineSpan(0, 0), null);
+        var groupNode = new FlowNode(TestsKey, null, group, ChangeKind.Unchanged, false);
+        var groupEdges = map.Edges.Where(e => keys.Contains(e.FromKey) && !keys.Contains(e.ToKey)).Select(e => e.ToKey).Distinct(StringComparer.Ordinal)
+            .Select(to => new FlowEdge(TestsKey, to, ReferenceKind.Calls, Dispatch.Direct, ChangeKind.Unchanged, null, null));
+
+        var nodes = new[] { groupNode }.Concat(map.Nodes.Where(n => !keys.Contains(n.Key))).ToArray();
+        var edges = groupEdges.Concat(map.Edges.Where(e => !keys.Contains(e.FromKey) && !keys.Contains(e.ToKey))).ToArray();
+        var hidden = map.HiddenCallers.Where(h => !keys.Contains(h.Key)).ToDictionary(h => h.Key, h => h.Value, StringComparer.Ordinal);
+        return new GroupedMap(map with { Nodes = nodes, Edges = edges, HiddenCallers = hidden }, tests);
     }
 
     /// <summary>Test code: a test project, a file under a tests folder, or a class named "...Tests".</summary>

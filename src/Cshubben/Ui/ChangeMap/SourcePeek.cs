@@ -6,6 +6,7 @@ using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Hooks;
 using Microsoft.UI.Reactor.Layout;
 using Microsoft.UI.Xaml;
+using Microsoft.UI.Xaml.Controls;
 using static Microsoft.UI.Reactor.Factories;
 
 namespace Cshubben.Ui.ChangeMaps;
@@ -45,18 +46,25 @@ sealed class SourcePeek : Component<SourcePeekProps>
 
     private static Element Lines(IReadOnlyList<SourceLine> lines, Tone tone)
     {
+        // The target line carries the same diff stripe as the cards; long lines scroll sideways instead of being cut off.
         var rows = lines.Select(line =>
         {
+            var stripe = line.IsTarget
+                ? (tone == Tone.Neutral ? Border(TextBlock("")).Background(Theme.Accent) : Border(TextBlock("")).Background(Kit.Fg(tone)))
+                : Border(TextBlock(""));
             var row = Grid(
-                new[] { GridSize.Px(36), GridSize.Star() }, new[] { GridSize.Auto },
+                new[] { GridSize.Px(3), GridSize.Px(40), GridSize.Auto }, new[] { GridSize.Auto },
+                stripe.Grid(column: 0),
                 TextBlock(line.Number.ToString(System.Globalization.CultureInfo.InvariantCulture)).FontFamily(Mono).FontSize(12)
-                    .Foreground(Theme.TertiaryText).HorizontalAlignment(HorizontalAlignment.Right).Margin(0, 0, 10, 0),
-                TextBlock(line.Text.Length == 0 ? " " : line.Text).FontFamily(Mono).FontSize(12)
-                    .TextTrimming(TextTrimming.CharacterEllipsis).Grid(column: 1));
-            return (line.IsTarget ? Border(row).Background(GitHubStyle.Bg(tone)).CornerRadius(4) : Border(row))
+                    .Foreground(Theme.TertiaryText).HorizontalAlignment(HorizontalAlignment.Right).Margin(0, 0, 12, 0).Grid(column: 1),
+                TextBlock(line.Text.Length == 0 ? " " : line.Text).FontFamily(Mono).FontSize(12).Margin(0, 0, 12, 0).Grid(column: 2));
+            return (line.IsTarget && tone != Tone.Neutral ? Border(row).Background(GitHubStyle.Bg(tone)) : Border(row))
                 .Padding(0, 1).WithKey("line-" + line.Number);
         }).ToArray();
 
-        return Border(FlexColumn(rows)).Background(Theme.SubtleFill).CornerRadius(6).Padding(4, 6);
+        return Border(ScrollView(Border(FlexColumn(rows)).Padding(0, 6))
+                .ContentOrientation(ScrollingContentOrientation.Horizontal)
+                .HorizontalScrollMode(ScrollingScrollMode.Auto).VerticalScrollMode(ScrollingScrollMode.Disabled))
+            .Background(Theme.SubtleFill).CornerRadius(8);
     }
 }

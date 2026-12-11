@@ -14,7 +14,7 @@ public sealed record FlowLayout(double Width, double Height, IReadOnlyList<Place
 }
 
 /// <summary>Sizes of the drawing, in device-independent pixels.</summary>
-public sealed record LayoutMetrics(double NodeWidth = 248, double NodeHeight = 76, double ColumnGap = 104, double RowGap = 24, double Margin = 24, double Arrow = 7);
+public sealed record LayoutMetrics(double NodeWidth = 272, double NodeHeight = 76, double ColumnGap = 104, double RowGap = 24, double Margin = 24, double Arrow = 7);
 
 /// <summary>
 /// Lays the flow out left to right: callers before callees, one column per call depth (longest path from the entry points, cycles broken),
