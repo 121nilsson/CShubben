@@ -84,13 +84,20 @@ public sealed record Reference(string FromId, string ToId, ReferenceKind Kind, D
 
 public enum ChangeKind { Unchanged, Added, Removed, Modified }
 
-/// <summary>A node of the change map: a declaration on one or both sides.</summary>
+/// <summary>
+/// A node of the change map: a declaration on one or both sides. <paramref name="AddedLines"/> and <paramref name="RemovedLines"/> are the
+/// diff's lines inside the declaration. <paramref name="Via"/> is the interface member this card also stands for, when the two were folded
+/// into one (see <see cref="ChangeMapView.CollapseInterfaces"/>).
+/// </summary>
 public sealed record FlowNode(
     string Key,
     Declaration? Base,
     Declaration? Head,
     ChangeKind Change,
-    bool SignatureChanged)
+    bool SignatureChanged,
+    int AddedLines = 0,
+    int RemovedLines = 0,
+    Declaration? Via = null)
 {
     public Declaration Current => Head ?? Base!;
 
