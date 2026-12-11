@@ -25,6 +25,7 @@ sealed class ChangeMapPage : Component<PageContext>
         var live = !ctx.Services.ForcedDemo && ctx.Services.GitHub is not null && pr is not null;
         var (selected, setSelected) = UseState<string?>(null, true);
         var (tick, setTick) = UseState(0, true);
+        var (showAll, setShowAll) = UseState(false, true);
         var (windowWidth, _) = UseWindowSize();
 
         var resource = UseResource<ChangeMapResult?>(
@@ -53,7 +54,9 @@ sealed class ChangeMapPage : Component<PageContext>
         }
         else
         {
-            content = Body(result, selected, key => setSelected(key == selected ? null : key), windowWidth);
+            // The selection names a layout position, so it is cleared when the view changes.
+            void Toggle(bool all) { setSelected(null); setShowAll(all); }
+            content = Body(result, showAll, Toggle, selected, key => setSelected(key == selected ? null : key), windowWidth);
         }
 
         return Grid(
@@ -67,18 +70,23 @@ sealed class ChangeMapPage : Component<PageContext>
     private static PullRequest? Resolve(HubSnapshot snap, string? id) =>
         (id is null ? null : snap.All.FirstOrDefault(p => p.Id == id)) ?? snap.Reviews.FirstOrDefault() ?? snap.Authored.FirstOrDefault();
 
-    private static Element Body(ChangeMapResult result, string? selected, Action<string> select, double windowWidth)
+    private static Element Body(ChangeMapResult result, bool showAll, Action<bool> setShowAll, string? selected, Action<string> select, double windowWidth)
     {
-        var map = result.Map;
-        if (map.Nodes.Count == 0)
-            return FlexColumn(Summary(map), Kit.EmptyNote("No C# declarations changed in this pull request.")) with { RowGap = 12 };
+        var full = result.Map;
+        if (full.Nodes.Count == 0)
+            return FlexColumn(Summary(full), Kit.EmptyNote("No C# declarations changed in this pull request.")) with { RowGap = 12 };
 
+        // By default only what the change touches and the paths from entry points down to it; tests and unchanged context are counted, not drawn.
+        var focused = ChangeMapFocus.Focus(full);
+        var map = showAll ? full : focused.Map;
         var layout = GraphLayout.Layout(map);
         var drawing = Border(FlowCanvas.Build(layout, selected, select)).Padding(8)
             .HorizontalAlignment(HorizontalAlignment.Left).VerticalAlignment(VerticalAlignment.Top);
         var canvas = Border(ScrollView(drawing)
+                .ContentOrientation(ScrollingContentOrientation.Both)
                 .ZoomMode(ScrollingZoomMode.Enabled).ZoomRange(0.4, 2.0)
-                .HorizontalScrollMode(ScrollingScrollMode.Auto).VerticalScrollMode(ScrollingScrollMode.Auto))
+                .HorizontalScrollMode(ScrollingScrollMode.Auto).VerticalScrollMode(ScrollingScrollMode.Auto)
+                .OnMount(FlowPanning.Attach))
             .Background(Theme.LayerFill).CornerRadius(8).BorderBrush(Theme.CardStroke).BorderThickness(1);
         var details = ScrollView(Details(result, layout, selected, select));
 
@@ -97,9 +105,27 @@ sealed class ChangeMapPage : Component<PageContext>
 
         return Grid(
             columns: [GridSize.Star()],
-            rows: [GridSize.Auto, GridSize.Star()],
-            Summary(map).Grid(row: 0),
-            board.Margin(0, 12, 0, 0).Grid(row: 1));
+            rows: [GridSize.Auto, GridSize.Auto, GridSize.Star()],
+            Summary(full).Grid(row: 0),
+            Toolbar(full, focused, showAll, setShowAll).Margin(0, 12, 0, 0).Grid(row: 1),
+            board.Margin(0, 8, 0, 0).Grid(row: 2));
+    }
+
+    private static Element Toolbar(ChangeMap full, FocusedMap focused, bool showAll, Action<bool> setShowAll)
+    {
+        var shown = showAll ? full.Nodes.Count : focused.Map.Nodes.Count;
+        var hidden = new List<string>();
+        if (!showAll && focused.HiddenTests > 0) hidden.Add(focused.HiddenTests + (focused.HiddenTests == 1 ? " test" : " tests"));
+        if (!showAll && focused.HiddenContext > 0) hidden.Add(focused.HiddenContext + " unchanged");
+        var text = "Showing " + shown + " of " + full.Nodes.Count + " members" + (hidden.Count > 0 ? " · hidden: " + string.Join(", ", hidden) : "")
+            + " · drag or middle-click to pan, Ctrl+wheel to zoom";
+        var toggle = focused.Hidden == 0 ? (Element)TextBlock("") :
+            ToggleSwitch(showAll, setShowAll, "Show everything", "Show everything", "Show tests and unchanged context");
+        return Grid(
+            columns: [GridSize.Star(), GridSize.Auto],
+            rows: [GridSize.Auto],
+            Kit.Muted(text).TextTrimming(TextTrimming.CharacterEllipsis).VerticalAlignment(VerticalAlignment.Center).Grid(column: 0),
+            toggle.Margin(12, 0, 0, 0).Grid(column: 1));
     }
 
     private static Element Summary(ChangeMap map)

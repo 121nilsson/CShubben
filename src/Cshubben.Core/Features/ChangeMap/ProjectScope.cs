@@ -30,6 +30,18 @@ public static partial class ProjectScope
 
     public static bool IsProject(string path) => path.EndsWith(".csproj", StringComparison.OrdinalIgnoreCase);
 
+    /// <summary>A test project by the usual names: "*.Tests", "*.Test", "*.Specs", "*.IntegrationTests" and the like.</summary>
+    public static bool IsTestProject(string projectPath)
+    {
+        var last = Path.GetFileNameWithoutExtension(projectPath).Split('.')[^1];
+        return last.EndsWith("Tests", StringComparison.OrdinalIgnoreCase) || last.Equals("Test", StringComparison.OrdinalIgnoreCase)
+            || last.Equals("Specs", StringComparison.OrdinalIgnoreCase) || last.Equals("Testing", StringComparison.OrdinalIgnoreCase);
+    }
+
+    /// <summary>A source file under a "test" or "tests" folder (for files outside any project).</summary>
+    public static bool IsTestPath(string file) =>
+        file.Split('/').SkipLast(1).Any(part => part.Equals("test", StringComparison.OrdinalIgnoreCase) || part.Equals("tests", StringComparison.OrdinalIgnoreCase));
+
     /// <summary>Parses the projects of a snapshot from their .csproj texts (paths use '/').</summary>
     public static IReadOnlyList<CsProject> Projects(IReadOnlyDictionary<string, string> csprojTexts) =>
         csprojTexts.OrderBy(p => p.Key, StringComparer.Ordinal).Select(p =>
