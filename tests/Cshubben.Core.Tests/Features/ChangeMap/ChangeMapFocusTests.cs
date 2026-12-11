@@ -56,6 +56,30 @@ public class ChangeMapFocusTests
     }
 
     [Fact]
+    public void Grouping_folds_every_test_into_one_card_with_one_unchanged_call_per_target()
+    {
+        var endpoint = Node("Endpoint", entry: true);
+        var changed = Node("Changed", ChangeKind.Modified);
+        var helper = Node("Helper");
+        var a = Node("A_works", ChangeKind.Added, project: "tests/App.Tests/App.Tests.csproj");
+        var b = Node("B_works", project: "tests/App.Tests/App.Tests.csproj");
+        var map = Map(new[] { endpoint, changed, helper, a, b },
+            new[] { Call(endpoint, changed), Call(a, changed, ChangeKind.Added), Call(b, changed), Call(b, helper), Call(a, b) });
+
+        var grouped = ChangeMapFocus.GroupTests(map);
+
+        Assert.Equal(2, grouped.Tests.Count);
+        var card = Assert.Single(grouped.Map.Nodes, n => n.Key == ChangeMapFocus.TestsKey);
+        Assert.Equal("2 tests", card.Current.Name);
+        Assert.Equal(new[] { "Changed", "Endpoint", "Helper" }, grouped.Map.Nodes.Where(n => n != card).Select(n => n.Current.Name).Order().ToArray());
+        var fromTests = grouped.Map.Edges.Where(e => e.FromKey == ChangeMapFocus.TestsKey).ToArray();
+        Assert.Equal(new[] { changed.Key, helper.Key }, fromTests.Select(e => e.ToKey).Order().ToArray());
+        Assert.All(fromTests, e => Assert.Equal(ChangeKind.Unchanged, e.Change));
+        var withoutTests = Map(new[] { endpoint, changed }, new[] { Call(endpoint, changed) });
+        Assert.Same(withoutTests, ChangeMapFocus.GroupTests(withoutTests).Map);
+    }
+
+    [Fact]
     public void A_change_no_entry_point_reaches_keeps_its_direct_callers()
     {
         var caller = Node("Caller");
