@@ -172,12 +172,12 @@ public sealed class ChangeMapAcceptanceTests : IDisposable
         var removed = Edge(map, service, legacy);
         Assert.Equal(ChangeKind.Removed, removed.Change);
         Assert.Null(removed.HeadSite);
-        Assert.Equal(new SourceLocation(Side.Base, ServicePath, _repo.LineOf(_forkPoint, ServicePath, "_legacy.Save(order)")), removed.BaseSite);
+        Assert.Equal(new CodeLocation(Side.Base, ServicePath, _repo.LineOf(_forkPoint, ServicePath, "_legacy.Save(order)")), removed.BaseSite);
 
         var added = Edge(map, service, store);
         Assert.Equal(ChangeKind.Added, added.Change);
         Assert.Null(added.BaseSite);
-        Assert.Equal(new SourceLocation(Side.Head, ServicePath, _repo.LineOf(_head, ServicePath, "_store.Save(order)")), added.HeadSite);
+        Assert.Equal(new CodeLocation(Side.Head, ServicePath, _repo.LineOf(_head, ServicePath, "_store.Save(order)")), added.HeadSite);
     }
 
     [Fact]

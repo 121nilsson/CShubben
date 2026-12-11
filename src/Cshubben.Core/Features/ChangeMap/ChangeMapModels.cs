@@ -25,7 +25,7 @@ public readonly record struct LineSpan(int Start, int End)
 }
 
 /// <summary>A place in the source on one side of the comparison.</summary>
-public sealed record SourceLocation(Side Side, string File, int Line);
+public sealed record CodeLocation(Side Side, string File, int Line);
 
 public enum DeclarationKind { Class, Interface, Struct, Record, Enum, Method, Constructor, Property }
 
@@ -104,11 +104,11 @@ public sealed record FlowEdge(
     ReferenceKind Kind,
     Dispatch Dispatch,
     ChangeKind Change,
-    SourceLocation? BaseSite,
-    SourceLocation? HeadSite)
+    CodeLocation? BaseSite,
+    CodeLocation? HeadSite)
 {
     /// <summary>Where a click goes: the side the edge exists on, head first.</summary>
-    public SourceLocation? Site => HeadSite ?? BaseSite;
+    public CodeLocation? Site => HeadSite ?? BaseSite;
 }
 
 /// <summary>What the analysis could and could not see. Shown with the map so a missing edge is not read as "no effect".</summary>

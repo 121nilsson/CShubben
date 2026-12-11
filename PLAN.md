@@ -70,6 +70,23 @@ the file is plain JSON), a key for the Claude review, a single always-visible "n
 (`NextUnviewedFile` exists in `ReviewSession`).
 Every view should keep "Open on GitHub" one click away.
 
+### Change map (`Features/ChangeMap`, `Ui/ChangeMap`, `Services/ChangeMapLoader.cs`; `--start changemap`)
+Answers "which endpoint changed behaviour, and which line shows why?" for a pull request's C# changes, built from the local clone (Settings, Data).
+Decisions: the range is the **merge base** of the base branch's tip and the head (GitHub's `baseRefOid` is only the tip; comparing against it blames the PR
+for what landed on main later), pinned once and used for symbols, hunks (`git diff -U0`) and source peeks. Code is read from git objects, not a worktree:
+`GitCli` frames `git cat-file --batch` output by **bytes** (`GitBatchReader`). Roslyn (`CSharpIndex`) indexes a scope of projects (changed projects, what they
+reference, what references them; `ProjectScope`) with framework references only; NuGet types stay unresolved and ASP.NET routes and MassTransit consumers are
+recognised by syntax (`EntryPoints`). Ids are project + documentation id, so overloads never merge; `DeclarationMatcher` pairs a changed signature only when it
+is unambiguous. `FlowSlicer` walks callers (through interface members) up to the entry points and callees one step **on each side separately**, then overlays
+them: an edge is Added or Removed only when the other snapshot has no such call at all, and keeps its call-site line per side. The index is keyed by commit and
+exact scope, never by a diff (`SnapshotCache`), and binds call sites lazily by name. `GraphLayout` (pure) lays it out left to right. The page shows the reached
+entry points, counts, the range and coverage (projects, files, unresolved call sites, files without an analyzer), the drawing (new calls green, removed calls red
+and dashed, implementations dotted), and a side panel with signatures before/after and the source lines of the selected call or member from its pinned commit.
+Proven by a git-fixture acceptance test (`ChangeMapAcceptanceTests`). Not built yet (next PRs): contract findings (breaking public API, interfaces, routes,
+DTOs with input/output exposure and "no exposure found in analyzed projects" wording), Models and Contracts tabs and the inspector Files tab summary;
+crossing reduction, project lanes and a node sheet; TypeScript via a Node analyzer; "Map with Claude" for other languages; minimal-API routes.
+Not verified: speed and memory on a large real solution.
+
 ## Integrations (all wired to the UI)
 - **GitHub** (`Features/GitHub`): GraphQL + REST client, token from env or `gh auth token`, feed, PR lists, review data, write actions (merge, approve, comments,
   suggestions) behind "Allow writes to GitHub" in Settings (dry run otherwise), Actions and deployments (Drift), repository directory with watch and Important flags.

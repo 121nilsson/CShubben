@@ -89,8 +89,8 @@ public static class FlowSlicer
             var change = baseRef is not null && headRef is not null ? ChangeKind.Unchanged : headRef is not null ? ChangeKind.Added : ChangeKind.Removed;
             flowEdges.Add(new FlowEdge(
                 fromKey, toKey, kind, any.Dispatch, change,
-                baseRef is null ? null : new SourceLocation(Side.Base, baseRef.File, baseRef.Line),
-                headRef is null ? null : new SourceLocation(Side.Head, headRef.File, headRef.Line)));
+                baseRef is null ? null : new CodeLocation(Side.Base, baseRef.File, baseRef.Line),
+                headRef is null ? null : new CodeLocation(Side.Head, headRef.File, headRef.Line)));
         }
 
         var hidden = new Dictionary<string, int>(StringComparer.Ordinal);

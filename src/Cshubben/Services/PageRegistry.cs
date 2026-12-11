@@ -3,6 +3,7 @@ using Cshubben.Core.Features.Settings;
 using Cshubben.Core.Logic;
 using Cshubben.Core.Model;
 using Cshubben.Ui;
+using Cshubben.Ui.ChangeMaps;
 using Cshubben.Ui.Pages;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
@@ -85,6 +86,8 @@ static class PageRegistry
             c => new PageBadge(WaitingOnYou(c.Snapshot), Tone.Accent), NeedsData: true),
 
         new(Page.Review, "Pull requests", "\uE943", "Code review", BuildReview),
+        new(Page.ChangeMap, "Pull requests", "\uE81E", "Change map",
+            c => Component<ChangeMapPage, PageContext>(c).WithKey("changemap-" + (c.SelectedId ?? AppOptions.SelectedPr ?? "none"))),
 
         new(Page.Drift, "Workspace", "\uE898", "Drift",
             c => Component<DriftPage, PageContext>(c)),
