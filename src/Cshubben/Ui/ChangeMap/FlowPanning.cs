@@ -13,7 +13,7 @@ namespace Cshubben.Ui.ChangeMaps;
 static class FlowPanning
 {
     /// <summary>The smallest zoom a map opens at; smaller than this the card text stops being readable.</summary>
-    private const double MinFit = 0.6;
+    private const double MinFit = 0.85;
 
     public static void Attach(FrameworkElement element)
     {
@@ -24,7 +24,7 @@ static class FlowPanning
         var start = default(Windows.Foundation.Point);
         double startH = 0, startV = 0;
 
-        // Open a large map scaled to fit (never below MinFit, never above 100 %), once: after that the zoom is the reader's.
+        // Open a large map scaled to fit (never below MinFit, never above 100 %; wider maps pan), once: after that the zoom is the reader's.
         var fitted = false;
         scroll.ExtentChanged += (_, _) =>
         {

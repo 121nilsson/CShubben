@@ -123,22 +123,25 @@ static class FlowCanvas
         var edge = placed.Edge;
         var from = layout.Nodes.First(n => n.Node.Key == edge.FromKey).Node.Current;
         var to = layout.Nodes.First(n => n.Node.Key == edge.ToKey).Node.Current;
-        var (symbol, tone) = edge.Change switch
-        {
-            ChangeKind.Added => ("+", Tone.Success),
-            ChangeKind.Removed => ("−", Tone.Danger),
-            _ => (edge.Kind == ReferenceKind.ImplementedBy ? "◇" : "•", Tone.Neutral),
-        };
+        var tone = ToneOf(edge.Change);
         var size = edge.Change == ChangeKind.Unchanged ? 16.0 : 20.0;
         var verb = edge.Kind == ReferenceKind.ImplementedBy ? " is implemented by " : " calls ";
         var state = edge.Change switch { ChangeKind.Added => "New call: ", ChangeKind.Removed => "Removed call: ", _ => "" };
         var label = state + from.DisplayName + verb + to.DisplayName;
 
-        var face = Border(TextBlock(symbol).FontSize(edge.Change == ChangeKind.Unchanged ? 10 : 13).SemiBold()
-                .Foreground(GitHubStyle.Fg(tone)).HorizontalAlignment(HorizontalAlignment.Center).VerticalAlignment(VerticalAlignment.Center))
+        // Icon-font glyphs and plain shapes sit in the middle of their box; a "+" in a text font sits on the baseline, off centre.
+        Element mark = edge.Change switch
+        {
+            ChangeKind.Added => Kit.Glyph("", 10).Foreground(GitHubStyle.Fg(tone)),
+            ChangeKind.Removed => Kit.Glyph("", 10).Foreground(GitHubStyle.Fg(tone)),
+            _ when edge.Kind == ReferenceKind.ImplementedBy => Border(TextBlock("")).Size(6, 6).CornerRadius(3).BorderBrush(Theme.SecondaryText).BorderThickness(1),
+            _ => Border(TextBlock("")).Size(4, 4).CornerRadius(2).Background(Theme.SecondaryText),
+        };
+        var face = Border(mark.HorizontalAlignment(HorizontalAlignment.Center).VerticalAlignment(VerticalAlignment.Center))
             .Size(size, size).CornerRadius(size / 2)
             .BorderBrush(selected ? Theme.Accent : Theme.CardStroke).BorderThickness(selected ? 2 : 1);
-        return Button(Tint(face, tone), () => select(EdgePrefix + index)).SubtleButton().Padding(0)
+        return Button(Tint(face, tone), () => select(EdgePrefix + index)).SubtleButton().Padding(0).BorderThickness(0)
+            .MinWidth(0).MinHeight(0).Size(size, size)
             .ToolTip(label).AutomationName(label)
             .Canvas(placed.Middle.X - size / 2, placed.Middle.Y - size / 2)
             .WithKey("dot-" + index);
@@ -190,16 +193,17 @@ static class FlowCanvas
                 Grid(
                     [GridSize.Px(3), GridSize.Star()], [GridSize.Star()],
                     stripe.Grid(column: 0),
-                    body.Padding(12, 8, 12, 8).Grid(column: 1)))
+                    Border(body).Padding(12, 8, 12, 8).Grid(column: 1)))
             .Size(placed.Width, placed.Height)
             .CornerRadius(8)
             .Background(Theme.CardBackground)
             .BorderBrush(selected ? Theme.Accent : Theme.CardStroke)
             .BorderThickness(inset)
-            .Opacity(lit ? 1 : 0.45);
+            .Opacity(lit ? 1 : 0.6);
 
         var label = (isTests ? d.Name : d.DisplayName) + (word is null ? "" : ", " + word) + (d.Entry is { } e ? ", " + e.Label : "");
-        return Button(card, () => select(NodePrefix + node.Key)).SubtleButton().Padding(0)
+        return Button(card, () => select(NodePrefix + node.Key)).SubtleButton().Padding(0).BorderThickness(0)
+            .MinWidth(0).MinHeight(0).Size(placed.Width, placed.Height)
             .ToolTip(isTests ? d.Name : d.DisplayName).AutomationName(label)
             .Canvas(placed.X, placed.Y)
             .WithKey("node-" + node.Key);

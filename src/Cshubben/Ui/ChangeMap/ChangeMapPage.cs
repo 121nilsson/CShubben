@@ -151,26 +151,30 @@ sealed class ChangeMapPage : Component<PageContext>
             .Background(Theme.SubtleFill).CornerRadius(10).Padding(8, 2).WithKey("entry-" + entry));
         if (entries.Length == 0) chips.Add(Kit.Muted("No HTTP endpoint or message consumer reaches the changed code in the analyzed projects."));
 
-        var counts = FlexRow(
+        // Two rows: what changed (with the range and coverage on the right), then what it reaches.
+        var counts = HStack(8,
             Count(members, members == 1 ? "member changed" : "members changed", Tone.Warning),
             Kit.Muted("·").VerticalAlignment(VerticalAlignment.Center),
             Count(added, added == 1 ? "call added" : "calls added", Tone.Success),
             Kit.Muted("·").VerticalAlignment(VerticalAlignment.Center),
-            Count(removed, "removed", Tone.Danger)) with { ColumnGap = 8, Wrap = FlexWrap.Wrap, RowGap = 4 };
+            Count(removed, "removed", Tone.Danger));
+        var changes = Grid(
+            [GridSize.Auto, GridSize.Star()], [GridSize.Auto],
+            counts.Grid(column: 0),
+            Kit.Muted(RangeText(map.Range) + " · " + CoverageText(map.Coverage)).TextTrimming(TextTrimming.CharacterEllipsis)
+                .HorizontalAlignment(HorizontalAlignment.Right).VerticalAlignment(VerticalAlignment.Center).Margin(24, 0, 0, 0).Grid(column: 1));
+        var reaches = FlexRow(new Element[] { Label("Reaches").VerticalAlignment(VerticalAlignment.Center).Margin(0, 0, 6, 0) }.Concat(chips).ToArray())
+            with { ColumnGap = 6, RowGap = 4, Wrap = FlexWrap.Wrap };
 
-        return Card(FlexColumn(
-            FlexRow(Label("Reaches").VerticalAlignment(VerticalAlignment.Center), FlexRow(chips.ToArray()) with { ColumnGap = 6, RowGap = 4, Wrap = FlexWrap.Wrap })
-                with { ColumnGap = 12, Wrap = FlexWrap.Wrap, RowGap = 4 },
-            counts,
-            Kit.Muted(RangeText(map.Range) + " · " + CoverageText(map.Coverage))) with { RowGap = 8 });
+        return Card(VStack(12, changes, reaches));
     }
 
     /// <summary>A count in the colour of what it counts, its words quiet; grey when it is zero.</summary>
     private static Element Count(int value, string words, Tone tone) =>
-        FlexRow(
+        HStack(4,
             TextBlock(value.ToString(System.Globalization.CultureInfo.InvariantCulture)).FontSize(13).SemiBold()
                 .Foreground(value > 0 ? Kit.Fg(tone) : Theme.SecondaryText),
-            TextBlock(words).FontSize(13).Foreground(Theme.SecondaryText)) with { ColumnGap = 4 };
+            TextBlock(words).FontSize(13).Foreground(Theme.SecondaryText));
 
     /// <summary>A small sentence-case label for a group in this page.</summary>
     private static TextBlockElement Label(string text) =>
