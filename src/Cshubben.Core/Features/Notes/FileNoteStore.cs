@@ -6,6 +6,9 @@ namespace Cshubben.Core.Features.Notes;
 /// Notes on disk: one "&lt;id&gt;.md" per note (front matter plus markdown) and attachments in "&lt;id&gt;.files/".
 /// A deleted note is moved to ".trash/" in the same folder, where it can be restored for <see cref="TrashDays"/> days
 /// (older ones are removed at the next delete). All tasks complete synchronously.
+/// The list is kept in memory: the pages ask for it on every render, and reading every file each time made typing slow
+/// with a few hundred notes. It is read again after a change made through this store, and when the folder looks different
+/// (a note edited in another program, a sync client), which is checked at most every <see cref="ExternalCheckEvery"/>.
 /// </summary>
 public sealed class FileNoteStore : INoteStore
 {
@@ -28,25 +31,73 @@ public sealed class FileNoteStore : INoteStore
 
     public string RootDirectory => _root;
 
+    /// <summary>How often the folder is looked at for changes made outside the app. Zero checks on every call.</summary>
+    public TimeSpan ExternalCheckEvery { get; init; } = TimeSpan.FromSeconds(1);
+
+    private IReadOnlyList<Note>? _list;
+    private string _listStamp = string.Empty;
+    private long _listCheckedAt;
+
     public long Version => Interlocked.Read(ref _version);
 
     public event Action? Changed;
 
     public Task<IReadOnlyList<Note>> ListAsync() => Run<IReadOnlyList<Note>>(() =>
     {
-        var notes = new List<Note>();
         lock (_gate)
         {
-            foreach (var file in Directory.GetFiles(_root, "*.md"))
+            var at = Environment.TickCount64;
+            if (_list is not null && at - _listCheckedAt < ExternalCheckEvery.TotalMilliseconds) return _list;
+
+            var stamp = FolderStamp();
+            if (_list is null || !string.Equals(stamp, _listStamp, StringComparison.Ordinal))
             {
-                var id = Path.GetFileNameWithoutExtension(file)!;
-                if (!NoteNames.IsValidId(id)) continue;
-                var note = Load(id, file);
-                if (note is not null) notes.Add(note);
+                var notes = new List<Note>();
+                var complete = true;
+                foreach (var file in Directory.GetFiles(_root, "*.md"))
+                {
+                    var id = Path.GetFileNameWithoutExtension(file)!;
+                    if (!NoteNames.IsValidId(id)) continue;
+                    try
+                    {
+                        var note = Load(id, file);
+                        if (note is not null) notes.Add(note);
+                    }
+                    catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+                    {
+                        // One file that cannot be read right now (locked by a sync client or a scanner) must not hide all the others.
+                        complete = false;
+                    }
+                }
+
+                _list = notes.OrderByDescending(n => n.UpdatedAt).ThenBy(n => n.Id, StringComparer.Ordinal).ToList();
+                // A list with a note missing is read again at the next check: releasing a lock does not change the folder's stamp.
+                _listStamp = complete ? stamp : "incomplete";
             }
+
+            _listCheckedAt = at;
+            return _list;
         }
-        return notes.OrderByDescending(n => n.UpdatedAt).ThenBy(n => n.Id, StringComparer.Ordinal).ToList();
     });
+
+    /// <summary>
+    /// What the folder looks like without opening a file: name, time and size of every note, and name and time of every
+    /// attachment folder (its time changes when a file is added or removed). One directory listing.
+    /// </summary>
+    private string FolderStamp()
+    {
+        var parts = new List<string>();
+        foreach (var entry in new DirectoryInfo(_root).EnumerateFileSystemInfos())
+        {
+            if (entry is FileInfo file && file.Extension.Equals(".md", StringComparison.OrdinalIgnoreCase))
+                parts.Add(file.Name + "|" + file.LastWriteTimeUtc.Ticks + "|" + file.Length);
+            else if (entry is DirectoryInfo dir && dir.Extension.Equals(".files", StringComparison.OrdinalIgnoreCase))
+                parts.Add(dir.Name + "|" + dir.LastWriteTimeUtc.Ticks);
+        }
+
+        parts.Sort(StringComparer.Ordinal);
+        return string.Join("\n", parts);
+    }
 
     public Task<Note?> GetAsync(string id) => Run(() =>
     {
@@ -204,6 +255,7 @@ public sealed class FileNoteStore : INoteStore
 
     private void Bump()
     {
+        lock (_gate) _list = null;
         Interlocked.Increment(ref _version);
         Changed?.Invoke();
     }

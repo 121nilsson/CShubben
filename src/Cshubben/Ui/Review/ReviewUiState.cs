@@ -124,6 +124,9 @@ sealed record ReviewUiState
 
     public int ScrollNonce { get; init; }
 
+    /// <summary>Raised when a large hunk finished highlighting in the background, so its rows are drawn again in colour.</summary>
+    public int HighlightNonce { get; init; }
+
     public bool ShowCommits { get; init; }
 
     public bool ShowResolved { get; init; }

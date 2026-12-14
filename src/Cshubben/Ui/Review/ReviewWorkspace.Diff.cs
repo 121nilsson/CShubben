@@ -197,7 +197,7 @@ sealed partial class ReviewWorkspace
                 IReadOnlyList<CodeToken>? lineTokens = null;
                 if (SyntaxHighlighter.IsHighlighted(file.Path))
                     lineTokens = row.LineIndex >= 0 && row.HunkIndex >= 0 && row.HunkIndex < file.Hunks.Count
-                        ? HunkHighlighter.TokensFor(file.Hunks[row.HunkIndex], row.LineIndex, file.Path)
+                        ? HunkHighlighter.TokensIfReady(file.Hunks[row.HunkIndex], row.LineIndex, file.Path, OnHighlighted)
                         : SyntaxHighlighter.Tokenize(line.Text, file.Path);
                 var slices = lineTokens is null ? null : TokenSlicer.Slice(lineTokens, spans);
                 return Segments(spans, slices, S.Wrap, file.Path, line.Kind == DiffLineKind.Add ? Theme.SystemSuccess : Theme.SystemCritical);
@@ -209,14 +209,25 @@ sealed partial class ReviewWorkspace
             // Lines revealed from a gap are not part of any hunk, so they are highlighted on their own.
             if (row.LineIndex < 0 || row.HunkIndex < 0 || row.HunkIndex >= file.Hunks.Count)
                 return Highlighted(ReviewKit.CodeText(line.Text), file.Path, S.Wrap);
-            var tokens = HunkHighlighter.TokensFor(file.Hunks[row.HunkIndex], row.LineIndex, file.Path);
-            return FlexRow(TokenParts(tokens).ToArray()) with { Wrap = S.Wrap ? FlexWrap.Wrap : FlexWrap.NoWrap };
+            // Null while a large hunk is still being highlighted in the background: the line is drawn plain until then.
+            var tokens = HunkHighlighter.TokensIfReady(file.Hunks[row.HunkIndex], row.LineIndex, file.Path, OnHighlighted);
+            if (tokens is not null)
+                return FlexRow(TokenParts(tokens).ToArray()) with { Wrap = S.Wrap ? FlexWrap.Wrap : FlexWrap.NoWrap };
         }
 
         var plain = TextBlock(ReviewKit.CodeText(line.Text)).FontFamily(ReviewKit.Mono).FontSize(12);
         return S.Wrap
             ? plain.TextWrapping()
             : plain.TextWrapping(TextWrapping.NoWrap).TextTrimming(TextTrimming.CharacterEllipsis).ToolTip(line.Text.Trim());
+    }
+
+    /// <summary>Called on a thread-pool thread when a large hunk has its colours: draw the rows again.</summary>
+    private void OnHighlighted()
+    {
+        void Redraw() => Update(s => s with { HighlightNonce = s.HighlightNonce + 1 });
+        var dispatcher = ReactorApp.UIDispatcher;
+        if (dispatcher is null || dispatcher.HasThreadAccess) Redraw();
+        else dispatcher.TryEnqueue(Redraw);
     }
 
     private static ThemeRef TokenColor(TokenKind kind) => kind switch
