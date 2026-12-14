@@ -51,7 +51,9 @@ static class BackgroundWatch
                 prefs.MainRed || prefs.DeployFailed,
                 (prefs.ErrorSpike || prefs.NewError) && services is not null && settings.Errors.Enabled,
                 prefs.LinearAssigned || prefs.LinearOutOfSync);
-            var due = WatchSchedule.Due(now, new WatchLast(_driftAt, _errorsAt, _linearAt), wants, gitHubReachable, snapshot is not null);
+            // Nobody waits for the Drift check, so it also stands back while GitHub's budget is low or used up.
+            var gitHubOpen = gitHubReachable && (services?.GitHub?.Rest.BackgroundAllowed() ?? true);
+            var due = WatchSchedule.Due(now, new WatchLast(_driftAt, _errorsAt, _linearAt), wants, gitHubOpen, snapshot is not null);
 
             if (due.Drift)
             {

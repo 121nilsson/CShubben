@@ -13,12 +13,16 @@ public sealed record RateLimitInfo(int? Limit, int? Remaining, DateTimeOffset? R
     {
         var remaining = HeaderInt(headers, "x-ratelimit-remaining");
         if (remaining is null) return null;
+        var resource = headers.TryGetValues("x-ratelimit-resource", out var names) ? names.FirstOrDefault() : null;
         var limit = HeaderInt(headers, "x-ratelimit-limit");
         var reset = HeaderInt(headers, "x-ratelimit-reset");
         DateTimeOffset? resetAt = null;
         if (reset is not null) resetAt = DateTimeOffset.FromUnixTimeSeconds(reset.Value);
-        return new RateLimitInfo(limit, remaining, resetAt, null);
+        return new RateLimitInfo(limit, remaining, resetAt, null) { Resource = string.IsNullOrWhiteSpace(resource) ? null : resource };
     }
+
+    /// <summary>Which budget the numbers are for (core, search, graphql), when GitHub said.</summary>
+    public string? Resource { get; init; }
 
     public static RateLimitInfo? FromGraphQl(JsonElement data)
     {
@@ -46,6 +50,9 @@ public sealed record RateLimitInfo(int? Limit, int? Remaining, DateTimeOffset? R
 public sealed record RestResponse(int Status, JsonElement? Json, string? ETag)
 {
     public bool NotModified => Status == 304;
+
+    /// <summary>Length of the body as text (0 when there was none).</summary>
+    public int Size { get; init; }
 }
 
 /// <summary>
@@ -59,9 +66,14 @@ public sealed class GitHubRest
     private readonly HttpClient _http;
     private volatile string _token;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
+    private readonly Func<DateTimeOffset> _clock;
+    private readonly RateLimitGate _gate = new();
+    private readonly ConditionalCache _cache = new();
+    private readonly System.Collections.Concurrent.ConcurrentDictionary<string, RateLimitInfo> _rates = new(StringComparer.Ordinal);
 
-    public GitHubRest(HttpClient http, string token, Func<TimeSpan, CancellationToken, Task>? delay = null)
+    public GitHubRest(HttpClient http, string token, Func<TimeSpan, CancellationToken, Task>? delay = null, Func<DateTimeOffset>? clock = null)
     {
+        _clock = clock ?? (() => DateTimeOffset.UtcNow);
         ArgumentNullException.ThrowIfNull(http);
         if (string.IsNullOrWhiteSpace(token)) throw new ArgumentException("A GitHub token is required.", nameof(token));
         _http = http;
@@ -79,6 +91,7 @@ public sealed class GitHubRest
         var next = token.Trim();
         if (string.Equals(next, _token, StringComparison.Ordinal)) return false;
         _token = next;
+        _cache.Clear(); // another account may see other things
         return true;
     }
 
@@ -86,6 +99,45 @@ public sealed class GitHubRest
     public TimeSpan RetryDelay { get; init; } = TimeSpan.FromMilliseconds(500);
 
     public RateLimitInfo? LastRateLimit { get; private set; }
+
+    /// <summary>The latest numbers for one of GitHub's budgets (<see cref="RateLimitGate.Core"/>, search, graphql).</summary>
+    public RateLimitInfo? RateLimitFor(string resource) => _rates.TryGetValue(resource, out var rate) ? rate : null;
+
+    /// <summary>When requests of this kind may be sent again after a rate limit, or null when they may be sent now.</summary>
+    public DateTimeOffset? PausedUntil(string resource = RateLimitGate.Core) => _gate.BlockedUntil(resource, _clock());
+
+    /// <summary>
+    /// False while GitHub has said stop, or when little is left of the hour's budget: work nobody is waiting for (background
+    /// checks, prefetch) should then be skipped so the rest is there for what the user does.
+    /// </summary>
+    public bool BackgroundAllowed(string resource = RateLimitGate.Core)
+    {
+        var now = _clock();
+        return _gate.BlockedUntil(resource, now) is null && !ApiBudget.Low(RateLimitFor(resource), now);
+    }
+
+    /// <summary>
+    /// Called by the GraphQL client, whose rate-limit refusals arrive as HTTP 200 with an error inside.
+    /// Returns when GraphQL may be asked again.
+    /// </summary>
+    public DateTimeOffset NoteRateLimited(string url)
+    {
+        var resource = RateLimitGate.ResourceOf(url);
+        return _gate.Limited(resource, _clock(), RateLimitFor(resource), null);
+    }
+
+    /// <summary>
+    /// GET that remembers the answer and asks "changed since?" the next time. An unchanged answer comes back from memory
+    /// (status 304 with the remembered body) and does not count against GitHub's hourly budget. For data that is polled.
+    /// </summary>
+    public async Task<RestResponse> GetCachedAsync(string url, CancellationToken cancellationToken = default)
+    {
+        var known = _cache.TryGet(url, out var etag, out var json);
+        var response = await ExecuteAsync(HttpMethod.Get, url, null, known ? etag : null, true, cancellationToken).ConfigureAwait(false);
+        if (response.NotModified) return known ? response with { Json = json } : response;
+        if (response.ETag is { Length: > 0 } fresh) _cache.Put(url, fresh, response.Json, response.Size);
+        return response;
+    }
 
     /// <summary>GET with an optional ETag. Retries one 502/503.</summary>
     public Task<RestResponse> GetAsync(string url, string? etag = null, CancellationToken cancellationToken = default) =>
@@ -102,6 +154,13 @@ public sealed class GitHubRest
             throw new ArgumentException("URL must be under " + ApiBase, nameof(url));
         }
 
+        var resource = RateLimitGate.ResourceOf(url);
+        if (_gate.BlockedUntil(resource, _clock()) is { } blocked)
+        {
+            // GitHub already said stop; asking again can only fail and makes the limit longer.
+            throw new GitHubApiException(429, "GitHub's rate limit was reached. Not asking again until it resets.", true) { RetryAt = blocked };
+        }
+
         for (var attempt = 0; ; attempt++)
         {
             using var request = new HttpRequestMessage(method, url);
@@ -115,7 +174,11 @@ public sealed class GitHubRest
             using var response = await _http.SendAsync(request, ct).ConfigureAwait(false);
             var status = (int)response.StatusCode;
             var rate = RateLimitInfo.FromHeaders(response.Headers);
-            if (rate is not null) LastRateLimit = rate;
+            if (rate is not null)
+            {
+                LastRateLimit = rate;
+                _rates[rate.Resource ?? resource] = rate;
+            }
 
             if (retry && attempt == 0 && (status == 502 || status == 503))
             {
@@ -126,14 +189,20 @@ public sealed class GitHubRest
             if (status == 304) return new RestResponse(304, null, etag);
 
             var text = await response.Content.ReadAsStringAsync(ct).ConfigureAwait(false);
-            if (status < 200 || status > 299) throw BuildError(status, text, rate);
+            if (status < 200 || status > 299)
+            {
+                var error = BuildError(status, text, rate);
+                if (!error.IsRateLimited) throw error;
+                var until = _gate.Limited(resource, _clock(), rate, response.Headers.RetryAfter?.Delta);
+                throw new GitHubApiException(error.StatusCode, error.Message, true) { RetryAt = until };
+            }
 
             var newEtag = response.Headers.ETag?.ToString();
             if (string.IsNullOrWhiteSpace(text)) return new RestResponse(status, null, newEtag);
             try
             {
                 using var doc = JsonDocument.Parse(text);
-                return new RestResponse(status, doc.RootElement.Clone(), newEtag);
+                return new RestResponse(status, doc.RootElement.Clone(), newEtag) { Size = text.Length };
             }
             catch (JsonException)
             {

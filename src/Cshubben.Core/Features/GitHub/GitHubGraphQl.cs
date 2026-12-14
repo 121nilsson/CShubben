@@ -31,7 +31,17 @@ public sealed class GitHubGraphQl
         var body = PrQueries.BuildBody(query, variables);
         var response = await _rest.SendAsync(HttpMethod.Post, Endpoint, body, true, cancellationToken).ConfigureAwait(false);
         if (response.Json is null) throw new GitHubGraphQlException(new[] { "Empty response from GitHub." }, false);
-        var data = ExtractData(response.Json.Value, allowPartial);
+        JsonElement data;
+        try
+        {
+            data = ExtractData(response.Json.Value, allowPartial);
+        }
+        catch (GitHubGraphQlException ex) when (ex.IsRateLimited)
+        {
+            // A GraphQL refusal is HTTP 200 with an error inside, so the HTTP layer did not see it.
+            throw new GitHubGraphQlException(ex.Errors, true) { RetryAt = _rest.NoteRateLimited(Endpoint) };
+        }
+
         LastRateLimit = RateLimitInfo.FromGraphQl(data) ?? _rest.LastRateLimit;
         return data;
     }

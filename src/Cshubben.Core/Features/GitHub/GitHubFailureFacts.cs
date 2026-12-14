@@ -17,7 +17,7 @@ public static class GitHubFailureFacts
                 {
                     HttpStatus = api.StatusCode is >= 200 and <= 299 ? null : api.StatusCode,
                     RateLimited = api.IsRateLimited,
-                    ResetAt = api.IsRateLimited ? rateLimitResetAt : null,
+                    ResetAt = api.IsRateLimited ? api.RetryAt ?? rateLimitResetAt : null,
                     Malformed = api.StatusCode is >= 200 and <= 299,
                     Detail = api.Message,
                 };
@@ -27,7 +27,7 @@ public static class GitHubFailureFacts
                 {
                     HttpStatus = bad ? 401 : null,
                     RateLimited = gql.IsRateLimited,
-                    ResetAt = gql.IsRateLimited ? rateLimitResetAt : null,
+                    ResetAt = gql.IsRateLimited ? gql.RetryAt ?? rateLimitResetAt : null,
                     Detail = gql.Message,
                 };
             default:

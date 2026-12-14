@@ -31,6 +31,9 @@ public sealed class GitHubApiException : GitHubException
     public int StatusCode { get; }
 
     public bool IsRateLimited { get; }
+
+    /// <summary>When rate limited: the time GitHub may be asked again, when it is known.</summary>
+    public DateTimeOffset? RetryAt { get; init; }
 }
 
 /// <summary>GraphQL answered 200 but reported errors.</summary>
@@ -46,6 +49,9 @@ public sealed class GitHubGraphQlException : GitHubException
     public IReadOnlyList<string> Errors { get; }
 
     public bool IsRateLimited { get; }
+
+    /// <summary>When rate limited: the time GitHub may be asked again, when it is known.</summary>
+    public DateTimeOffset? RetryAt { get; init; }
 }
 
 internal static class Recoverable

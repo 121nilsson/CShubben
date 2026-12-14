@@ -140,7 +140,8 @@ public sealed class GitHubPipelineData : IPipelineData
             var (owner, name) = GitHubNames.SplitRepo(repo);
             var baseUrl = RepoUrl(owner, name);
 
-            var info = await _rest.GetAsync(baseUrl, null, ct).ConfigureAwait(false);
+            // Drift is polled every few minutes and rarely changes, so every read here asks "changed since?" (see GetCachedAsync).
+            var info = await _rest.GetCachedAsync(baseUrl, ct).ConfigureAwait(false);
             var branch = PipelineJson.DefaultBranchOf(info.Json) ?? "main";
             var encodedBranch = Uri.EscapeDataString(branch);
 
@@ -192,7 +193,7 @@ public sealed class GitHubPipelineData : IPipelineData
     {
         try
         {
-            var response = await _rest.GetAsync(url, null, ct).ConfigureAwait(false);
+            var response = await _rest.GetCachedAsync(url, ct).ConfigureAwait(false);
             return response.Json;
         }
         catch (GitHubApiException ex) when (!ex.IsRateLimited)

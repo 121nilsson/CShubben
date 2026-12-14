@@ -57,7 +57,8 @@ static class PagePrefetch
                 await PageCaches.Linear.GetAsync(PageKeys.Linear(viewer, false), Interval(Page.Linear), () => data.LoadAsync(snapshot, ct));
             }, viewer);
 
-            Start(Page.Drift, "drift", async ct =>
+            // Prefetch is work nobody waits for: it stands back while GitHub's budget is low or used up.
+            if (hub.Rest.BackgroundAllowed()) Start(Page.Drift, "drift", async ct =>
             {
                 var data = PipelineServices.Data;
                 var repos = PageKeys.DriftRepos(snapshot, settings);
@@ -66,7 +67,7 @@ static class PagePrefetch
                     DriftReport.Build(await data.GetDriftAsync(repos, ct), DateTimeOffset.UtcNow));
             }, viewer);
 
-            Start(Page.Stats, "stats", async ct =>
+            if (hub.Rest.BackgroundAllowed(Cshubben.Core.Features.GitHub.RateLimitGate.GraphQl)) Start(Page.Stats, "stats", async ct =>
             {
                 await PageCaches.Stats.GetAsync(PageKeys.Stats(viewer), Interval(Page.Stats), () =>
                     new GitHubStatsData(hub.GraphQl, viewer).LoadAsync(StatsCalculator.DefaultWeeks, DateTimeOffset.UtcNow, ct));
