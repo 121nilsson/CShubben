@@ -83,6 +83,51 @@ public class WatchTests
 
     // ---- Engine rules
 
+    // ---- a repo that could not be read keeps its last known state
+
+    [Fact]
+    public void Main_turning_red_while_the_repo_was_unreadable_is_still_reported()
+    {
+        var watched = new[] { "acme/api", "acme/web" };
+        var first = WatchDiff.KeepUnread(null, new[] { Repo("acme/api"), Repo("acme/web") }, watched);
+
+        // The second check could not read acme/api at all.
+        var outage = new[] { Repo("acme/web") };
+        Assert.Empty(WatchDiff.Drift(first, outage));
+        var second = WatchDiff.KeepUnread(first, outage, watched);
+        Assert.Equal(new[] { "acme/web", "acme/api" }, second.Select(r => r.Repo).ToArray());
+
+        var third = new[] { Repo("acme/api", red: true, run: "7"), Repo("acme/web") };
+        var e = Assert.Single(WatchDiff.Drift(second, third));
+        Assert.Equal(NotificationKind.MainRed, e.Kind);
+        Assert.Equal("acme/api", e.Repo);
+    }
+
+    [Fact]
+    public void An_outage_is_neither_a_recovery_nor_a_new_failure()
+    {
+        var watched = new[] { "acme/api" };
+        var red = new[] { Repo("acme/api", red: true, run: "7") };
+
+        var kept = WatchDiff.KeepUnread(red, Array.Empty<WatchedRepoState>(), watched);
+
+        Assert.True(Assert.Single(kept).MainRed);
+        Assert.Empty(WatchDiff.Drift(kept, red));
+    }
+
+    [Fact]
+    public void A_repo_that_is_no_longer_watched_is_forgotten_and_what_was_read_wins()
+    {
+        var before = new[] { Repo("acme/api"), Repo("acme/old", red: true, run: "3") };
+        var now = new[] { Repo("ACME/API", red: true, run: "9") };
+
+        var kept = WatchDiff.KeepUnread(before, now, new[] { "acme/api" });
+
+        var only = Assert.Single(kept);
+        Assert.Equal("ACME/API", only.Repo);
+        Assert.True(only.MainRed);
+    }
+
     [Fact]
     public void Drift_events_notify_only_for_important_repos_but_linear_events_always_do()
     {
