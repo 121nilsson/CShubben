@@ -121,6 +121,12 @@ Not verified: speed and memory on a large real solution.
 - **Stats**: merged PRs by the viewer and reviews given over 12 weeks (GraphQL search); demo data only in `--demo` or without a connection (with a banner).
 - **Cache** (`Features/Cache`): disk snapshot cache plus in-memory page caches (`SnapshotCache`, `StaleCache`, `PageCaches`).
 - **Diagnostics**: Settings card and `Cshubben.exe --smoke` (read-only report to `smoke-report.txt`); failure classifier with calm error and empty states.
+- **GitHub API budget** (`Features/GitHub/ApiBudget.cs`, `GitHubRest`): Drift and check reads use `GetCachedAsync`, which remembers the answer and
+  its ETag and asks "changed since?" the next time; a 304 comes back from memory and does not count against the hourly budget (checked against
+  GitHub: three conditional reads, 304 each, used count unchanged). When GitHub refuses a request because of a limit, `RateLimitGate` holds every
+  later request of that kind until the reset (a secondary limit holds everything for Retry-After, or a minute), so nothing keeps asking; the
+  refusal carries the time (`RetryAt`). Background work (the Drift check, prefetch of Drift and Stats) also stands back when under a tenth of the
+  hour's budget is left (`ApiBudget.Low`). Not verified: a real rate limit in the running app.
 - **Robust start** (`Program.cs`): one app per data folder (`SingleInstance`: named mutex; a second start asks the first to show its window and
   ends, waiting 3 s first so a restart after an update still works; `--demo` and `--smoke` are exempt). A settings file that cannot be used is
   never saved over without a copy (`FileSettingsStore.LoadIssue`: `settings.damaged-<time>.json` at load, `settings.unread-<time>.json` before
