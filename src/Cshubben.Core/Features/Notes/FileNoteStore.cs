@@ -4,18 +4,25 @@ namespace Cshubben.Core.Features.Notes;
 
 /// <summary>
 /// Notes on disk: one "&lt;id&gt;.md" per note (front matter plus markdown) and attachments in "&lt;id&gt;.files/".
-/// All tasks complete synchronously.
+/// A deleted note is moved to ".trash/" in the same folder, where it can be restored for <see cref="TrashDays"/> days
+/// (older ones are removed at the next delete). All tasks complete synchronously.
 /// </summary>
 public sealed class FileNoteStore : INoteStore
 {
+    /// <summary>How long a deleted note is kept in the trash folder.</summary>
+    public const int TrashDays = 30;
+
+    private const string TrashFolder = ".trash";
     private static readonly UTF8Encoding Utf8 = new(false);
     private readonly string _root;
+    private readonly Func<DateTimeOffset> _now;
     private readonly object _gate = new();
     private long _version;
 
-    public FileNoteStore(string rootDirectory)
+    public FileNoteStore(string rootDirectory, Func<DateTimeOffset>? clock = null)
     {
         _root = Path.GetFullPath(rootDirectory);
+        _now = clock ?? (() => DateTimeOffset.UtcNow);
         Directory.CreateDirectory(_root);
     }
 
@@ -66,12 +73,67 @@ public sealed class FileNoteStore : INoteStore
         lock (_gate)
         {
             var path = NotePath(id);
-            if (File.Exists(path)) File.Delete(path);
             var dir = FilesPath(id);
-            if (Directory.Exists(dir)) Directory.Delete(dir, true);
+            if (!File.Exists(path) && !Directory.Exists(dir)) return;
+
+            var trash = Path.Combine(_root, TrashFolder);
+            Directory.CreateDirectory(trash);
+            PurgeTrash(trash);
+
+            // An earlier deleted copy with this id (deleted, restored, deleted again) is replaced.
+            var trashedNote = Path.Combine(trash, id + ".md");
+            var trashedFiles = Path.Combine(trash, id + ".files");
+            if (File.Exists(trashedNote)) File.Delete(trashedNote);
+            if (Directory.Exists(trashedFiles)) Directory.Delete(trashedFiles, true);
+
+            if (File.Exists(path))
+            {
+                File.Move(path, trashedNote);
+                File.SetLastWriteTimeUtc(trashedNote, _now().UtcDateTime); // when it was deleted, for the purge
+            }
+            if (Directory.Exists(dir)) Directory.Move(dir, trashedFiles);
         }
         Bump();
     });
+
+    public Task<bool> RestoreAsync(string id) => Run(() =>
+    {
+        NoteNames.RequireId(id);
+        lock (_gate)
+        {
+            var trash = Path.Combine(_root, TrashFolder);
+            var trashedNote = Path.Combine(trash, id + ".md");
+            var path = NotePath(id);
+            if (!File.Exists(trashedNote) || File.Exists(path)) return false;
+
+            File.Move(trashedNote, path);
+            var trashedFiles = Path.Combine(trash, id + ".files");
+            var dir = FilesPath(id);
+            if (Directory.Exists(trashedFiles) && !Directory.Exists(dir)) Directory.Move(trashedFiles, dir);
+        }
+        Bump();
+        return true;
+    });
+
+    /// <summary>Removes deleted notes (and their attachments) that have been in the trash longer than <see cref="TrashDays"/>.</summary>
+    private void PurgeTrash(string trash)
+    {
+        var cutoff = _now().UtcDateTime.AddDays(-TrashDays);
+        foreach (var file in Directory.GetFiles(trash, "*.md"))
+        {
+            if (File.GetLastWriteTimeUtc(file) >= cutoff) continue;
+            var files = Path.Combine(trash, Path.GetFileNameWithoutExtension(file) + ".files");
+            try
+            {
+                File.Delete(file);
+                if (Directory.Exists(files)) Directory.Delete(files, true);
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // A locked file stays until the next delete; it must not stop this one.
+            }
+        }
+    }
 
     public Task AddAttachmentAsync(string noteId, string fileName, Stream content) => Run(() =>
     {

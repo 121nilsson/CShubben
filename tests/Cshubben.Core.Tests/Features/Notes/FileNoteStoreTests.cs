@@ -187,4 +187,89 @@ public sealed class FileNoteStoreTests : IDisposable
         Directory.Delete(dir, true);
         Assert.False(Directory.Exists(dir));
     }
+
+    // ---- deleting is undoable
+
+    [Fact]
+    public async Task A_deleted_note_comes_back_with_its_text_and_attachments()
+    {
+        await _store.SaveAsync(Note.Create("Plan", "long text", new[] { "idea" }, id: "n1"));
+        await _store.AddAttachmentAsync("n1", "a.txt", Bytes("file"));
+
+        await _store.DeleteAsync("n1");
+        Assert.Empty(await _store.ListAsync());
+        Assert.Null(await _store.GetAsync("n1"));
+
+        Assert.True(await _store.RestoreAsync("n1"));
+        var back = await _store.GetAsync("n1");
+        Assert.NotNull(back);
+        Assert.Equal("Plan", back.Title);
+        Assert.Equal("long text", back.Body);
+        Assert.Equal(new[] { "a.txt" }, back.Attachments.ToArray());
+        Assert.Equal("file", File.ReadAllText(await _store.OpenAttachmentPathAsync("n1", "a.txt")));
+    }
+
+    [Fact]
+    public async Task Restore_never_overwrites_and_says_no_when_nothing_is_kept()
+    {
+        Assert.False(await _store.RestoreAsync("never"));
+
+        await _store.SaveAsync(Note.Create("Old", "old text", id: "n1"));
+        await _store.DeleteAsync("n1");
+        await _store.SaveAsync(Note.Create("New", "new text", id: "n1"));
+
+        Assert.False(await _store.RestoreAsync("n1"));
+        Assert.Equal("new text", (await _store.GetAsync("n1"))!.Body);
+    }
+
+    [Fact]
+    public async Task Deleting_the_same_id_again_keeps_the_latest_copy()
+    {
+        await _store.SaveAsync(Note.Create("One", "first", id: "n1"));
+        await _store.DeleteAsync("n1");
+        await _store.SaveAsync(Note.Create("One", "second", id: "n1"));
+        await _store.DeleteAsync("n1");
+
+        Assert.True(await _store.RestoreAsync("n1"));
+        Assert.Equal("second", (await _store.GetAsync("n1"))!.Body);
+    }
+
+    [Fact]
+    public async Task Deleted_notes_are_removed_for_good_after_the_trash_period_at_the_next_delete()
+    {
+        var now = new DateTimeOffset(2026, 12, 1, 9, 0, 0, TimeSpan.Zero);
+        var store = new FileNoteStore(_dir, () => now);
+        await store.SaveAsync(Note.Create("Old", "x", id: "old"));
+        await store.AddAttachmentAsync("old", "a.txt", Bytes("file"));
+        await store.SaveAsync(Note.Create("Recent", "y", id: "recent"));
+        await store.SaveAsync(Note.Create("Today", "z", id: "today"));
+
+        await store.DeleteAsync("old");
+        now = now.AddDays(FileNoteStore.TrashDays - 1);
+        await store.DeleteAsync("recent");
+        now = now.AddDays(2);
+        await store.DeleteAsync("today");
+
+        Assert.False(await store.RestoreAsync("old"));
+        Assert.False(Directory.Exists(Path.Combine(_dir, ".trash", "old.files")));
+        Assert.True(await store.RestoreAsync("recent"));
+        Assert.True(await store.RestoreAsync("today"));
+    }
+
+    [Fact]
+    public async Task The_in_memory_store_restores_too()
+    {
+        var store = new InMemoryNoteStore();
+        await store.SaveAsync(Note.Create("Plan", "text", id: "n1"));
+        await store.AddAttachmentAsync("n1", "a.txt", Bytes("file"));
+
+        await store.DeleteAsync("n1");
+        Assert.Empty(await store.ListAsync());
+        Assert.True(await store.RestoreAsync("n1"));
+        Assert.False(await store.RestoreAsync("n1"));
+
+        var back = await store.GetAsync("n1");
+        Assert.NotNull(back);
+        Assert.Equal(new[] { "a.txt" }, back.Attachments.ToArray());
+    }
 }

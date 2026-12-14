@@ -98,6 +98,7 @@ sealed record SubmitProps(
     bool IsOwnPullRequest,
     bool Busy,
     string Error,
+    string Blocked,
     Action<ReviewVerdict, string> OnSubmit,
     Action<ReviewVerdict, string> OnCancel);
 
@@ -115,7 +116,8 @@ sealed class SubmitDialog : Component<SubmitProps>
 
         var index = Array.IndexOf(Order, verdict);
         var needsText = verdict != ReviewVerdict.Approve && p.PendingCount == 0;
-        var canSubmit = !p.Busy && (!needsText || summary.Trim().Length > 0) && !(p.IsOwnPullRequest && verdict != ReviewVerdict.Comment);
+        // Blocked (writes to GitHub are off): the button is disabled and the reason is shown, instead of a submit that goes nowhere.
+        var canSubmit = !p.Busy && p.Blocked.Length == 0 && (!needsText || summary.Trim().Length > 0) && !(p.IsOwnPullRequest && verdict != ReviewVerdict.Comment);
 
         Element body = preview
             ? Border(summary.Trim().Length == 0 ? Kit.Muted("Nothing to preview.") : Kit.Md(summary))
@@ -160,10 +162,11 @@ sealed class SubmitDialog : Component<SubmitProps>
                     index < 0 ? 0 : index,
                     i => setVerdict(Order[Math.Clamp(i, 0, Order.Length - 1)])),
                 p.IsOwnPullRequest ? Kit.Muted("You cannot approve or request changes on your own pull request.") : Empty(),
+                p.Blocked.Length == 0 ? Empty() : TextBlock(p.Blocked).Foreground(Kit.Fg(Cshubben.Core.Logic.Tone.Warning)).TextWrapping(),
                 p.Error.Length == 0 ? Empty() : TextBlock(p.Error).Foreground(Kit.Fg(Cshubben.Core.Logic.Tone.Danger)).TextWrapping(),
                 FlexRow(
                     Empty().Flex(grow: 1),
-                    Button("Cancel", () => p.OnCancel(verdict, summary)).AutomationName("Cancel"),
+                    Button(p.Blocked.Length == 0 ? "Cancel" : "Keep as draft", () => p.OnCancel(verdict, summary)).AutomationName(p.Blocked.Length == 0 ? "Cancel" : "Keep as draft"),
                     Button(p.Busy ? "Submitting…" : "Submit review", () => p.OnSubmit(verdict, summary))
                         .AccentButton().IsEnabled(canSubmit).AutomationName("Submit review")) with { ColumnGap = 8 }) with { RowGap = 12 });
 
