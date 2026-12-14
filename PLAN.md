@@ -109,6 +109,10 @@ Not verified: speed and memory on a large real solution.
   The editor saves by itself (`NoteDraft`: after 1.2 s without typing, when another note is opened and when the page is left; a failed save keeps the note open).
   Delete moves the note and its attachments to `.trash/` in the notes folder for 30 days (`FileNoteStore.TrashDays`) and the list offers Undo (`RestoreAsync`).
   Not built: a view of the trash; autosave and Undo have not been seen in a screenshot.
+  `FileNoteStore` keeps the list in memory (the page asks for it on every render): read again after a change through the store, and when the
+  folder's names, times or sizes differ, checked at most once a second. Not measured with a real folder of several hundred notes.
+  **Diff highlighting:** a hunk of 200 lines or more (`HunkHighlighter.BackgroundFromLines`) is coloured on the thread pool; its rows are drawn
+  plain first and again when the colours are ready. Smaller hunks are coloured at once.
 - **Notifications** (`Features/Notifications` + `BackgroundWatch`): CI failed, changes requested, re-review, review requested, mention, ready to merge, approved,
   new PR in an important repo, main red, deploy failed, Linear assigned / out of sync, error spike. Mute, quiet hours, digest, seen-set; the first check is a baseline.
   Drift (important repos) every 5 min, Linear every 3 min, errors every 5 min, at every refresh attempt and only while the app runs (the tray keeps it alive).

@@ -329,13 +329,20 @@ public sealed class ClaudeRunFiles : IDisposable
     public void Dispose()
     {
         if (_folder.Length == 0) return;
-        try
+
+        // A virus scanner or indexer may hold a file that was just written for a moment, so try a few times.
+        for (var attempt = 1; attempt <= 4; attempt++)
         {
-            Directory.Delete(_folder, recursive: true);
-        }
-        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
-        {
-            // Left in the temp folder; the token in mcp.json died with the tool server.
+            try
+            {
+                if (Directory.Exists(_folder)) Directory.Delete(_folder, recursive: true);
+                return;
+            }
+            catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+            {
+                // After the last try it is left in the temp folder; the token in mcp.json died with the tool server.
+                if (attempt < 4) Thread.Sleep(40 * attempt);
+            }
         }
     }
 }

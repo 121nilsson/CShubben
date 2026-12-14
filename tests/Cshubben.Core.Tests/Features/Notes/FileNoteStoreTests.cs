@@ -272,4 +272,94 @@ public sealed class FileNoteStoreTests : IDisposable
         Assert.NotNull(back);
         Assert.Equal(new[] { "a.txt" }, back.Attachments.ToArray());
     }
+
+    // ---- the list is kept in memory
+
+    [Fact]
+    public async Task The_list_is_not_read_from_disk_again_while_nothing_changed()
+    {
+        await _store.SaveAsync(Note.Create("One", "x", id: "n1"));
+
+        var first = await _store.ListAsync();
+        var second = await _store.ListAsync();
+
+        Assert.Same(first, second);
+    }
+
+    [Fact]
+    public async Task Every_change_through_the_store_shows_in_the_next_list()
+    {
+        var store = new FileNoteStore(_dir) { ExternalCheckEvery = TimeSpan.FromHours(1) };
+        await store.SaveAsync(Note.Create("One", "x", id: "n1"));
+        Assert.Single(await store.ListAsync());
+
+        await store.SaveAsync(Note.Create("Two", "y", id: "n2"));
+        Assert.Equal(2, (await store.ListAsync()).Count);
+
+        await store.AddAttachmentAsync("n1", "a.txt", Bytes("file"));
+        Assert.Equal(new[] { "a.txt" }, (await store.ListAsync()).Single(n => n.Id == "n1").Attachments.ToArray());
+
+        await store.RemoveAttachmentAsync("n1", "a.txt");
+        Assert.Empty((await store.ListAsync()).Single(n => n.Id == "n1").Attachments);
+
+        await store.DeleteAsync("n2");
+        Assert.Equal("n1", Assert.Single(await store.ListAsync()).Id);
+
+        Assert.True(await store.RestoreAsync("n2"));
+        Assert.Equal(2, (await store.ListAsync()).Count);
+    }
+
+    [Fact]
+    public async Task A_note_changed_or_added_by_another_program_is_noticed()
+    {
+        var store = new FileNoteStore(_dir) { ExternalCheckEvery = TimeSpan.Zero };
+        await store.SaveAsync(Note.Create("One", "short", id: "n1"));
+        var before = await store.ListAsync();
+
+        var path = Path.Combine(_dir, "n1.md");
+        File.WriteAllText(path, File.ReadAllText(path).Replace("short", "a much longer body written elsewhere"));
+        File.WriteAllText(Path.Combine(_dir, "n2.md"), "plain text dropped into the folder");
+
+        var after = await store.ListAsync();
+        Assert.NotSame(before, after);
+        Assert.Equal(2, after.Count);
+        Assert.Contains("written elsewhere", after.Single(n => n.Id == "n1").Body);
+    }
+
+    [Fact]
+    public async Task Outside_changes_are_looked_for_only_now_and_then()
+    {
+        var store = new FileNoteStore(_dir) { ExternalCheckEvery = TimeSpan.FromHours(1) };
+        await store.SaveAsync(Note.Create("One", "x", id: "n1"));
+        var before = await store.ListAsync();
+
+        File.WriteAllText(Path.Combine(_dir, "n2.md"), "dropped into the folder");
+
+        Assert.Same(before, await store.ListAsync());
+    }
+
+    [Fact]
+    public async Task A_note_that_cannot_be_read_right_now_does_not_hide_the_others()
+    {
+        var store = new FileNoteStore(_dir) { ExternalCheckEvery = TimeSpan.Zero };
+        await store.SaveAsync(Note.Create("Locked", "x", id: "n1"));
+        await store.SaveAsync(Note.Create("Free", "y", id: "n2"));
+
+        var path = Path.Combine(_dir, "n1.md");
+        using (var held = new FileStream(path, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            try
+            {
+                File.ReadAllText(path);
+                return; // this platform does not enforce the lock, so there is nothing to observe
+            }
+            catch (IOException)
+            {
+            }
+
+            Assert.Equal("n2", Assert.Single(await store.ListAsync()).Id);
+        }
+
+        Assert.Equal(2, (await store.ListAsync()).Count);
+    }
 }
