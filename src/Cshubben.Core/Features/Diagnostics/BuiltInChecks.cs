@@ -50,6 +50,16 @@ public static class BuiltInChecks
         }
     });
 
+    /// <summary>Says whether the app saved an error report lately (<see cref="Diagnostics.CrashLog"/>). Reads only.</summary>
+    public static DiagnosticCheck CrashLog(string name, string directory, DateTimeOffset now) => new(name, _ =>
+    {
+        var latest = Diagnostics.CrashLog.Latest(directory);
+        if (latest is null) return Task.FromResult(DiagnosticResult.Ok(name, "no error reports saved"));
+        var detail = "latest: " + latest.Summary + "; " + Diagnostics.CrashLog.Count(directory).ToString(System.Globalization.CultureInfo.InvariantCulture)
+            + " kept in " + directory;
+        return Task.FromResult(now - latest.At < TimeSpan.FromDays(7) ? DiagnosticResult.Warn(name, detail) : DiagnosticResult.Ok(name, detail));
+    });
+
     /// <summary>A check that is not applicable right now, reported as a warning with the reason.</summary>
     public static DiagnosticCheck Skipped(string name, string reason) =>
         new(name, _ => Task.FromResult(DiagnosticResult.Warn(name, reason)));

@@ -116,6 +116,134 @@ public sealed class SettingsTests : IDisposable
         store.Save(new AppSettings { Theme = "light" });
         Assert.Equal("light", store.Load().Theme);
     }
+
+    // ---- a file that cannot be used is never lost
+
+    private static readonly DateTimeOffset Now = new(2026, 12, 14, 9, 30, 5, TimeSpan.Zero);
+
+    private string[] Copies(string kind) =>
+        Directory.GetFiles(_dir, "settings." + kind + "-*.json").Select(f => Path.GetFileName(f)!).OrderBy(n => n, StringComparer.Ordinal).ToArray();
+
+    [Fact]
+    public void A_missing_file_or_a_good_one_is_not_a_problem()
+    {
+        var store = new FileSettingsStore(File1);
+        store.Load();
+        Assert.Null(store.LoadIssue);
+
+        store.Save(new AppSettings { FollowedRepos = new[] { "acme/web" } });
+        store.Load();
+        Assert.Null(store.LoadIssue);
+        Assert.Equal(new[] { "settings.json" }, Directory.GetFiles(_dir).Select(f => Path.GetFileName(f)!).ToArray());
+    }
+
+    [Fact]
+    public void A_damaged_file_is_kept_aside_and_survives_the_next_save()
+    {
+        Directory.CreateDirectory(_dir);
+        const string damaged = "{ \"followedRepos\": [\"acme/web\", \"acme/api\" ";
+        File.WriteAllText(File1, damaged);
+        var store = new FileSettingsStore(File1, () => Now);
+
+        var loaded = store.Load();
+
+        Assert.Empty(loaded.FollowedRepos);
+        var issue = store.LoadIssue;
+        Assert.NotNull(issue);
+        Assert.Equal(SettingsLoadProblem.Damaged, issue.Problem);
+        Assert.Equal(Path.Combine(_dir, "settings.damaged-20261214-093005.json"), issue.KeptCopy);
+        Assert.Contains("settings.damaged-20261214-093005.json", issue.Message);
+
+        store.Save(loaded with { CompactLists = true });
+
+        Assert.Equal(damaged, File.ReadAllText(issue.KeptCopy!));
+        Assert.True(new FileSettingsStore(File1).Load().CompactLists);
+    }
+
+    [Fact]
+    public void The_same_damaged_content_is_copied_once_however_often_the_app_starts()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(File1, "{ broken");
+        var at = Now;
+
+        for (var start = 0; start < 3; start++)
+        {
+            at += TimeSpan.FromMinutes(1);
+            new FileSettingsStore(File1, () => at).Load();
+        }
+
+        Assert.Single(Copies("damaged"));
+    }
+
+    [Fact]
+    public void Only_the_newest_copies_are_kept()
+    {
+        Directory.CreateDirectory(_dir);
+        var at = Now;
+        for (var n = 0; n < FileSettingsStore.KeepCopies + 3; n++)
+        {
+            at += TimeSpan.FromMinutes(1);
+            File.WriteAllText(File1, "{ broken " + n);
+            new FileSettingsStore(File1, () => at).Load();
+        }
+
+        var copies = Copies("damaged");
+        Assert.Equal(FileSettingsStore.KeepCopies, copies.Length);
+        Assert.Equal("{ broken " + (FileSettingsStore.KeepCopies + 2), File.ReadAllText(Path.Combine(_dir, copies[^1])));
+    }
+
+    [Fact]
+    public void An_empty_file_is_reported_but_has_nothing_worth_keeping()
+    {
+        Directory.CreateDirectory(_dir);
+        File.WriteAllText(File1, "  ");
+        var store = new FileSettingsStore(File1);
+
+        store.Load();
+
+        Assert.Equal(SettingsLoadProblem.Damaged, store.LoadIssue?.Problem);
+        Assert.Null(store.LoadIssue?.KeptCopy);
+        Assert.Empty(Copies("damaged"));
+    }
+
+    [Fact]
+    public void A_file_that_could_not_be_opened_is_copied_before_it_is_saved_over()
+    {
+        var saved = new FileSettingsStore(File1);
+        saved.Save(new AppSettings { FollowedRepos = new[] { "acme/web" } });
+        var good = File.ReadAllText(File1);
+        var store = new FileSettingsStore(File1, () => Now);
+
+        AppSettings loaded;
+        using (new FileStream(File1, FileMode.Open, FileAccess.ReadWrite, FileShare.None))
+        {
+            try
+            {
+                File.ReadAllText(File1);
+                return; // this platform does not enforce the lock, so there is nothing to observe
+            }
+            catch (IOException)
+            {
+            }
+
+            loaded = store.Load();
+        }
+
+        Assert.Empty(loaded.FollowedRepos);
+        Assert.Equal(SettingsLoadProblem.Unreadable, store.LoadIssue?.Problem);
+        Assert.Null(store.LoadIssue?.KeptCopy);
+
+        store.Save(loaded with { CompactLists = true });
+
+        var copy = Assert.Single(Copies("unread"));
+        Assert.Equal(good, File.ReadAllText(Path.Combine(_dir, copy)));
+        Assert.Equal(Path.Combine(_dir, copy), store.LoadIssue?.KeptCopy);
+
+        store.Save(loaded with { CompactLists = false });
+        Assert.Single(Copies("unread"));
+    }
+
 }
 
 public class RepoListTests
