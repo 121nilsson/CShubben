@@ -26,7 +26,11 @@ public sealed class GitHubReviewData : IReviewData
         _writer = writer;
     }
 
-    /// <summary>When true nothing is sent; writes pretend to succeed.</summary>
+    /// <summary>
+    /// When true nothing is sent. A write that others would see (review, reply, resolve, edit, delete) is refused with a
+    /// <see cref="ReviewWritesOffException"/> so the page never reports a success that did not happen; Viewed marks are
+    /// a private progress aid and simply stay local.
+    /// </summary>
     public bool DryRun { get; set; }
 
     // ------------------------------------------------------------------ reads
@@ -295,21 +299,27 @@ public sealed class GitHubReviewData : IReviewData
 
     // ------------------------------------------------------------------ writes
 
-    public async Task MarkFileViewedAsync(ReviewTarget pr, string path, CancellationToken cancellationToken = default) =>
+    public async Task MarkFileViewedAsync(ReviewTarget pr, string path, CancellationToken cancellationToken = default)
+    {
+        if (DryRun) return; // kept in this session only
         await MutateAsync(
             "mutation($input: MarkFileAsViewedInput!) { markFileAsViewed(input: $input) { clientMutationId } }",
-            Input(("pullRequestId", PrId(pr)), ("path", path)), cancellationToken).ConfigureAwait(false);
+            Input(("pullRequestId", PrId(pr)), ("path", path)), "the Viewed mark was not saved", cancellationToken).ConfigureAwait(false);
+    }
 
-    public async Task UnmarkFileViewedAsync(ReviewTarget pr, string path, CancellationToken cancellationToken = default) =>
+    public async Task UnmarkFileViewedAsync(ReviewTarget pr, string path, CancellationToken cancellationToken = default)
+    {
+        if (DryRun) return; // kept in this session only
         await MutateAsync(
             "mutation($input: UnmarkFileAsViewedInput!) { unmarkFileAsViewed(input: $input) { clientMutationId } }",
-            Input(("pullRequestId", PrId(pr)), ("path", path)), cancellationToken).ConfigureAwait(false);
+            Input(("pullRequestId", PrId(pr)), ("path", path)), "the Viewed mark was not saved", cancellationToken).ConfigureAwait(false);
+    }
 
     public async Task<string> StartReviewAsync(ReviewTarget pr, CancellationToken cancellationToken = default)
     {
         var root = await MutateAsync(
             "mutation($input: AddPullRequestReviewInput!) { addPullRequestReview(input: $input) { pullRequestReview { id } } }",
-            Input(("pullRequestId", PrId(pr))), cancellationToken).ConfigureAwait(false);
+            Input(("pullRequestId", PrId(pr))), "the review was not started", cancellationToken).ConfigureAwait(false);
         return Str(Get(Get(Get(root, "data"), "addPullRequestReview"), "pullRequestReview"), "id") is { Length: > 0 } id ? id : "dry-run-review";
     }
 
@@ -325,7 +335,7 @@ public sealed class GitHubReviewData : IReviewData
         }
         var root = await MutateAsync(
             "mutation($input: AddPullRequestReviewThreadInput!) { addPullRequestReviewThread(input: $input) { thread { id } } }",
-            input, cancellationToken).ConfigureAwait(false);
+            input, "the comment was not added", cancellationToken).ConfigureAwait(false);
         return Str(Get(Get(Get(root, "data"), "addPullRequestReviewThread"), "thread"), "id") is { Length: > 0 } id ? id : "dry-run-thread";
     }
 
@@ -349,7 +359,7 @@ public sealed class GitHubReviewData : IReviewData
             CheckId(reviewId);
             await MutateAsync(
                 "mutation($input: SubmitPullRequestReviewInput!) { submitPullRequestReview(input: $input) { pullRequestReview { id } } }",
-                Input(("pullRequestReviewId", reviewId), ("event", ev), ("body", body)), cancellationToken).ConfigureAwait(false);
+                Input(("pullRequestReviewId", reviewId), ("event", ev), ("body", body)), "the review was not submitted", cancellationToken).ConfigureAwait(false);
             return;
         }
 
@@ -375,7 +385,7 @@ public sealed class GitHubReviewData : IReviewData
         if (threads.Count > 0) input["threads"] = threads;
         await MutateAsync(
             "mutation($input: AddPullRequestReviewInput!) { addPullRequestReview(input: $input) { pullRequestReview { id } } }",
-            input, cancellationToken).ConfigureAwait(false);
+            input, "the review was not submitted", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ReviewComment> ReplyAsync(ReviewTarget pr, string threadId, string body, CancellationToken cancellationToken = default)
@@ -383,7 +393,7 @@ public sealed class GitHubReviewData : IReviewData
         CheckId(threadId);
         var root = await MutateAsync(
             "mutation($input: AddPullRequestReviewThreadReplyInput!) { addPullRequestReviewThreadReply(input: $input) { comment { id body createdAt url viewerDidAuthor author { login } } } }",
-            Input(("pullRequestReviewThreadId", threadId), ("body", body)), cancellationToken).ConfigureAwait(false);
+            Input(("pullRequestReviewThreadId", threadId), ("body", body)), "the reply was not posted", cancellationToken).ConfigureAwait(false);
         var node = Get(Get(Get(root, "data"), "addPullRequestReviewThreadReply"), "comment");
         return node is { } n && Str(n, "id").Length > 0
             ? MapComment(n) with { IsMine = true }
@@ -395,7 +405,7 @@ public sealed class GitHubReviewData : IReviewData
         CheckId(threadId);
         await MutateAsync(
             "mutation($input: ResolveReviewThreadInput!) { resolveReviewThread(input: $input) { thread { id } } }",
-            Input(("threadId", threadId)), cancellationToken).ConfigureAwait(false);
+            Input(("threadId", threadId)), "the thread was not resolved", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task UnresolveThreadAsync(ReviewTarget pr, string threadId, CancellationToken cancellationToken = default)
@@ -403,7 +413,7 @@ public sealed class GitHubReviewData : IReviewData
         CheckId(threadId);
         await MutateAsync(
             "mutation($input: UnresolveReviewThreadInput!) { unresolveReviewThread(input: $input) { thread { id } } }",
-            Input(("threadId", threadId)), cancellationToken).ConfigureAwait(false);
+            Input(("threadId", threadId)), "the thread was not reopened", cancellationToken).ConfigureAwait(false);
     }
 
     public async Task<ReviewComment> EditCommentAsync(ReviewTarget pr, string commentId, string body, CancellationToken cancellationToken = default)
@@ -411,7 +421,7 @@ public sealed class GitHubReviewData : IReviewData
         CheckId(commentId);
         var root = await MutateAsync(
             "mutation($input: UpdatePullRequestReviewCommentInput!) { updatePullRequestReviewComment(input: $input) { pullRequestReviewComment { id body createdAt url viewerDidAuthor author { login } } } }",
-            Input(("pullRequestReviewCommentId", commentId), ("body", body)), cancellationToken).ConfigureAwait(false);
+            Input(("pullRequestReviewCommentId", commentId), ("body", body)), "the comment was not changed", cancellationToken).ConfigureAwait(false);
         var node = Get(Get(Get(root, "data"), "updatePullRequestReviewComment"), "pullRequestReviewComment");
         return node is { } n && Str(n, "id").Length > 0
             ? MapComment(n) with { IsMine = true }
@@ -423,12 +433,14 @@ public sealed class GitHubReviewData : IReviewData
         CheckId(commentId);
         await MutateAsync(
             "mutation($input: DeletePullRequestReviewCommentInput!) { deletePullRequestReviewComment(input: $input) { clientMutationId } }",
-            Input(("id", commentId)), cancellationToken).ConfigureAwait(false);
+            Input(("id", commentId)), "the comment was not deleted", cancellationToken).ConfigureAwait(false);
     }
 
     // ------------------------------------------------------------------ apply suggestion
 
     public bool IsDryRun => DryRun;
+
+    public bool RefusesWrites => DryRun;
 
     private sealed record PreparedSuggestion(SuggestionPlan Plan, string? Repo, string? Branch, string? BlobSha);
 
@@ -486,13 +498,17 @@ public sealed class GitHubReviewData : IReviewData
 
     // ------------------------------------------------------------------ plumbing
 
-    /// <summary>Sends a GraphQL mutation. Returns the response root, or null for a dry run.</summary>
-    private async Task<JsonElement?> MutateAsync(string query, Dictionary<string, object?> input, CancellationToken ct)
+    /// <summary>
+    /// Sends a GraphQL mutation and returns the response root. While writes are off it sends nothing and throws
+    /// <see cref="ReviewWritesOffException"/> saying <paramref name="whatDidNotHappen"/>, so no caller can mistake it for a success.
+    /// </summary>
+    private async Task<JsonElement?> MutateAsync(string query, Dictionary<string, object?> input, string whatDidNotHappen, CancellationToken ct)
     {
+        if (DryRun) throw new ReviewWritesOffException(whatDidNotHappen);
         var vars = new Dictionary<string, object?> { ["input"] = input };
         var request = new WriteRequest(HttpMethod.Post, GitHubGraphQl.Endpoint, PrQueries.BuildBody(query, vars));
-        var result = await _writer.SendAsync(request, DryRun, ct).ConfigureAwait(false);
-        return result.Sent ? result.Response : null;
+        var result = await _writer.SendAsync(request, false, ct).ConfigureAwait(false);
+        return result.Response;
     }
 
     private static Dictionary<string, object?> Input(params (string Key, object? Value)[] pairs)

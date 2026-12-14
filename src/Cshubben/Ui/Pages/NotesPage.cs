@@ -62,8 +62,66 @@ sealed class NotesPage : Component
         var (attachMsg, setAttachMsg) = UseState("");
         var (attachBad, setAttachBad) = UseState(false);
         var (removing, setRemoving) = UseState<string?>(null);
+        var (deleted, setDeleted) = UseState<(string Id, string Title)?>(null);
+        var saveDraft = UseRef<Func<string?>?>(null);
 
         var selected = notes.FirstOrDefault(n => n.Id == selectedId);
+        var dirty = selected is not null && NoteDraft.IsDirty(selected, title, body, tagsText);
+
+        // Writes the open draft when it differs from the stored note. Returns the error text, or null when saved or
+        // nothing to save. It sets no state, so it is safe to call while the page is being left.
+        string? SaveDraftNow()
+        {
+            if (selected is null || !dirty) return null;
+            try
+            {
+                store.SaveAsync(NoteDraft.Apply(selected, title, body, tagsText, DateTimeOffset.UtcNow)).GetAwaiter().GetResult();
+                return null;
+            }
+            catch (Exception ex)
+            {
+                return ex.Message;
+            }
+        }
+
+        saveDraft.Current = SaveDraftNow;
+
+        // Saves before the draft is replaced (another note, a new note, back to the list). False when the save failed:
+        // the caller then stays on the note, so the text is not lost.
+        bool KeepDraft()
+        {
+            var problem = SaveDraftNow();
+            if (problem is null) return true;
+            setError("Could not save this note, so it stays open: " + problem);
+            return false;
+        }
+
+        // Autosave: a pause in typing saves the draft, and so does leaving the page.
+        UseEffect(() =>
+        {
+            if (!dirty) return () => { };
+            var cts = new CancellationTokenSource();
+            _ = Task.Delay(NoteDraft.AutosaveDelay, cts.Token).ContinueWith(
+                t =>
+                {
+                    if (t.IsCanceled) return;
+                    PostToUi(() =>
+                    {
+                        if (cts.IsCancellationRequested) return;
+                        var problem = saveDraft.Current?.Invoke();
+                        if (problem is not null) setError("Could not save this note: " + problem);
+                        setTick(Environment.TickCount);
+                    });
+                },
+                TaskScheduler.Default);
+            return () => cts.Cancel();
+        }, title, body, tagsText, selectedId ?? string.Empty, dirty);
+
+        UseEffect(() =>
+        {
+            return () => { saveDraft.Current?.Invoke(); };
+        }, Array.Empty<object>());
+
         var allTags = NoteSearch.AllTags(notes);
         var activeTag = tagFilter is not null && allTags.Contains(tagFilter, StringComparer.OrdinalIgnoreCase) ? tagFilter : null;
         var visible = NoteSearch.Filter(notes, query, activeTag);
@@ -82,6 +140,12 @@ sealed class NotesPage : Component
             setTick(tick + 1);
         }
 
+        void OpenNote(Note n)
+        {
+            if (selected is not null && n.Id == selected.Id) return;
+            if (KeepDraft()) LoadDraft(n);
+        }
+
         void LoadDraft(Note n)
         {
             setSelectedId(n.Id);
@@ -96,6 +160,7 @@ sealed class NotesPage : Component
 
         void NewNote()
         {
+            if (!KeepDraft()) return;
             var note = Note.Create("New note", "", null, null, false, DateTimeOffset.UtcNow);
             Guard(() => store.SaveAsync(note).GetAwaiter().GetResult());
             setQuery("");
@@ -107,14 +172,7 @@ sealed class NotesPage : Component
         void Save()
         {
             if (selected is null) return;
-            var trimmed = title.Trim();
-            var updated = selected with
-            {
-                Title = trimmed.Length == 0 ? "Untitled" : trimmed,
-                Body = body,
-                Tags = NoteSearch.ParseTags(tagsText),
-                UpdatedAt = DateTimeOffset.UtcNow,
-            };
+            var updated = NoteDraft.Apply(selected, title, body, tagsText, DateTimeOffset.UtcNow);
             Guard(() => store.SaveAsync(updated).GetAwaiter().GetResult());
             setTitle(updated.Title);
         }
@@ -130,9 +188,27 @@ sealed class NotesPage : Component
         {
             if (selected is null) return;
             var id = selected.Id;
-            Guard(() => store.DeleteAsync(id).GetAwaiter().GetResult());
+            var name = selected.Title;
+            // The draft goes into the file first, so Undo brings back what was on screen, not the last save.
+            if (!KeepDraft()) return;
+            Guard(() =>
+            {
+                store.DeleteAsync(id).GetAwaiter().GetResult();
+                setDeleted((id, name));
+            });
             setSelectedId(null);
             setConfirmDelete(false);
+        }
+
+        void UndoDelete()
+        {
+            if (deleted is not { } gone) return;
+            Guard(() =>
+            {
+                if (!store.RestoreAsync(gone.Id).GetAwaiter().GetResult())
+                    throw new InvalidOperationException("\"" + gone.Title + "\" could not be restored.");
+            });
+            setDeleted(null);
         }
 
         void OpenAttachment(string noteId, string fileName)
@@ -219,15 +295,18 @@ sealed class NotesPage : Component
             setAttachBad(false);
         }
 
-        var dirty = selected is not null
-            && (title != selected.Title
-                || body != selected.Body
-                || !NoteSearch.ParseTags(tagsText).SequenceEqual(selected.Tags));
-
         var shownError = error.Length > 0 ? error : loadError;
 
-        var left = BuildList(notes, visible, allTags, activeTag, selected, now, query, setQuery, setTagFilter, LoadDraft, NewNote, shownError);
-        Action? back = narrow ? () => { setSelectedId(null); setConfirmDelete(false); } : null;
+        Element? undo = deleted is { } removed
+            ? Grid(
+                columns: [GridSize.Star(), GridSize.Auto],
+                rows: [GridSize.Auto],
+                Kit.Muted("Deleted \"" + removed.Title + "\".").TextTrimming(TextTrimming.CharacterEllipsis).VAlign(VerticalAlignment.Center).Grid(column: 0),
+                Button("Undo", UndoDelete).SubtleButton().AutomationName("Undo delete of " + removed.Title).Grid(column: 1))
+            : null;
+
+        var left = BuildList(notes, visible, allTags, activeTag, selected, now, query, setQuery, setTagFilter, OpenNote, NewNote, shownError, undo);
+        Action? back = narrow ? () => { if (!KeepDraft()) return; setSelectedId(null); setConfirmDelete(false); } : null;
         Element right = selected is null
             ? BuildEmpty(NewNote)
             : BuildEditor(selected, title, setTitle, body, setBody, tagsText, setTagsText, preview, setPreview, dirty,
@@ -269,7 +348,8 @@ sealed class NotesPage : Component
         Action<string?> setTagFilter,
         Action<Note> select,
         Action newNote,
-        string error)
+        string error,
+        Element? undo)
     {
         var header = Grid(
             columns: [GridSize.Star(), GridSize.Auto],
@@ -305,6 +385,7 @@ sealed class NotesPage : Component
             search,
             chips,
             errorLine,
+            undo,
             ScrollView(rows).Flex(grow: 1, basis: 0)) with { RowGap = 12 };
         return column.FlexPadding(24, 16, 16, 16);
     }
@@ -422,13 +503,14 @@ sealed class NotesPage : Component
             deleteControls = Button("Delete", () => setConfirmDelete(true));
         }
 
-        Element? unsaved = dirty ? Kit.Pill("Unsaved changes", Tone.Warning) : null;
+        // The draft saves itself after a pause in typing and when the note or the page is left; nothing is shown once it is saved.
+        Element? unsaved = dirty ? Kit.Pill("Saving…", Tone.Neutral) : null;
 
         var toolbar = FlexRow(
             modeBar,
             pinButton,
             unsaved,
-            Button("Save", save).AccentButton().IsEnabled(dirty),
+            Button("Save now", save).IsEnabled(dirty).AutomationName("Save now"),
             deleteControls) with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 8 };
 
         Element bodyView;

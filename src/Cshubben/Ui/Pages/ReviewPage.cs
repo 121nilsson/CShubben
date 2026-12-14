@@ -34,6 +34,9 @@ sealed class ReviewPage : Component
     /// <summary>Where pending comments are kept between sessions.</summary>
     public static IDraftStore Drafts { get; set; } = new InMemoryDraftStore();
 
+    /// <summary>Opens the Settings page (the "writes are off" notice links there). The shell assigns it.</summary>
+    public static Action? OpenSettings { get; set; }
+
     public override Element Render()
     {
         var snap = Snapshot ?? new DemoData().Build();

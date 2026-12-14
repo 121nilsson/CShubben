@@ -58,6 +58,12 @@ public interface IReviewData
     bool IsDryRun { get; }
 
     /// <summary>
+    /// True when a write that others would see is refused with a <see cref="ReviewWritesOffException"/> instead of being
+    /// simulated: the live adapter while writes to GitHub are off. The demo adapter simulates in memory, so it is false there.
+    /// </summary>
+    bool RefusesWrites => false;
+
+    /// <summary>
     /// Reads the file and works out what applying the suggestion would change. Read-only, also in a dry run. The plan
     /// is not Ok when the branch moved since the review was loaded or the suggestion no longer fits.
     /// </summary>

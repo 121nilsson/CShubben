@@ -17,7 +17,7 @@ public sealed record PromptPair(string SystemPrompt, string UserPrompt);
 /// </summary>
 public sealed record ClaudeToolAccess(string ServerName, string Url, string Token, IReadOnlyList<string> AllowedTools, int MaxTurns)
 {
-    /// <summary>The JSON for --mcp-config.</summary>
+    /// <summary>The JSON for --mcp-config. It holds the token, so it is written to a private file, never put on the command line.</summary>
     public string McpConfigJson() =>
         new System.Text.Json.Nodes.JsonObject
         {
@@ -286,8 +286,64 @@ public static class ClaudeOutputParser
 }
 
 /// <summary>
-/// Runs <c>claude -p</c> headless with no tools. The prompt goes on stdin; the system prompt and options on the
-/// command line. The token (if any) is passed only through the child's environment, never on the command line.
+/// The files one run hands to Claude Code: the system prompt and, with lookup tools, the MCP configuration. Free text
+/// never goes on the command line: a multi-line argument is cut at its first line break when <c>claude</c> is the npm
+/// <c>.cmd</c> shim (cmd.exe ends the command there), which silently dropped every option after the system prompt,
+/// including the tool, turn and budget limits. The folder is private to the run and removed when it ends.
+/// </summary>
+public sealed class ClaudeRunFiles : IDisposable
+{
+    private readonly string _folder;
+
+    private ClaudeRunFiles(string folder, string systemPrompt, string? mcpConfig)
+    {
+        _folder = folder;
+        SystemPrompt = systemPrompt;
+        McpConfig = mcpConfig;
+    }
+
+    public string SystemPrompt { get; }
+
+    public string? McpConfig { get; }
+
+    /// <summary>Paths only, for building arguments in tests. Nothing is written or removed.</summary>
+    public static ClaudeRunFiles At(string systemPromptPath, string? mcpConfigPath = null) => new(string.Empty, systemPromptPath, mcpConfigPath);
+
+    public static ClaudeRunFiles Write(string systemPrompt, string? mcpConfigJson, string? root = null)
+    {
+        var folder = Path.Combine(root ?? Path.Combine(Path.GetTempPath(), "cshubben-claude"), Guid.NewGuid().ToString("N"));
+        Directory.CreateDirectory(folder);
+        var encoding = new System.Text.UTF8Encoding(encoderShouldEmitUTF8Identifier: false);
+        var promptPath = Path.Combine(folder, "system-prompt.txt");
+        File.WriteAllText(promptPath, systemPrompt, encoding);
+        string? mcpPath = null;
+        if (mcpConfigJson is not null)
+        {
+            mcpPath = Path.Combine(folder, "mcp.json");
+            File.WriteAllText(mcpPath, mcpConfigJson, encoding);
+        }
+
+        return new ClaudeRunFiles(folder, promptPath, mcpPath);
+    }
+
+    public void Dispose()
+    {
+        if (_folder.Length == 0) return;
+        try
+        {
+            Directory.Delete(_folder, recursive: true);
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            // Left in the temp folder; the token in mcp.json died with the tool server.
+        }
+    }
+}
+
+/// <summary>
+/// Runs <c>claude -p</c> headless with no tools. The prompt goes on stdin; the system prompt and the MCP configuration
+/// in private files (<see cref="ClaudeRunFiles"/>); only fixed options on the command line. The token (if any) is passed
+/// only through the child's environment, never on the command line.
 /// </summary>
 public sealed class ClaudeRunner
 {
@@ -313,9 +369,18 @@ public sealed class ClaudeRunner
         return ClaudeAuth.CleanToken(secrets?.Get(SecretKeys.ClaudeOAuthToken));
     }
 
-    /// <summary>The command-line arguments (without the prompt, which goes on stdin).</summary>
-    public static List<string> BuildArguments(string systemPrompt, string model, string? effort, ClaudeToolAccess? tools = null, ClaudeCodeAccess? code = null)
+    /// <summary>
+    /// The command-line arguments (without the prompt, which goes on stdin). Every limit comes before the two file
+    /// paths, and <c>--setting-sources user</c> keeps the settings of the working directory out: with "Review with
+    /// code" that directory is the pull request's own files, and a project <c>.claude/settings.json</c> there could
+    /// otherwise run a hook as the user (checked with Claude Code 2.1.332: a SessionStart hook in the project ran in
+    /// <c>-p</c> mode without the flag and did not run with it).
+    /// </summary>
+    public static List<string> BuildArguments(ClaudeRunFiles files, string model, string? effort, ClaudeToolAccess? tools = null, ClaudeCodeAccess? code = null)
     {
+        if (tools is not null && files.McpConfig is null)
+            throw new ArgumentException("Lookup tools need an MCP configuration file.", nameof(files));
+
         var args = new List<string>
         {
             "-p",
@@ -325,18 +390,12 @@ public sealed class ClaudeRunner
             "--no-session-persistence",
             "--disable-slash-commands",
             "--strict-mcp-config",
-            "--system-prompt", systemPrompt,
+            "--setting-sources", "user",
         };
         if (effort is not null)
         {
             args.Add("--effort");
             args.Add(effort);
-        }
-
-        if (tools is not null)
-        {
-            args.Add("--mcp-config");
-            args.Add(tools.McpConfigJson());
         }
 
         if (tools is not null || code is not null)
@@ -357,7 +416,35 @@ public sealed class ClaudeRunner
             args.Add(code.MaxBudgetUsd.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
         }
 
+        if (tools is not null)
+        {
+            args.Add("--mcp-config");
+            args.Add(files.McpConfig!);
+        }
+
+        args.Add("--system-prompt-file");
+        args.Add(files.SystemPrompt);
         return args;
+    }
+
+    private static readonly char[] ShimBreakers = { '\r', '\n', '"', '%', '&', '|', '<', '>', '^' };
+
+    /// <summary>
+    /// A <c>.cmd</c> or <c>.bat</c> launcher is run by cmd.exe, which re-reads the command line: a line break ends it and
+    /// <c>% &amp; | &lt; &gt; ^ "</c> change its meaning. Returns the first argument that would not arrive intact, or null
+    /// when all are safe (always for a real executable). The run is refused rather than started without its limits.
+    /// </summary>
+    public static string? UnsafeForLauncher(string executable, IReadOnlyList<string> arguments)
+    {
+        var extension = Path.GetExtension(executable);
+        if (!extension.Equals(".cmd", StringComparison.OrdinalIgnoreCase) && !extension.Equals(".bat", StringComparison.OrdinalIgnoreCase))
+            return null;
+        foreach (var argument in arguments)
+        {
+            if (argument.IndexOfAny(ShimBreakers) >= 0) return argument;
+        }
+
+        return null;
     }
 
     public async Task<ClaudeResult> RunAsync(ClaudeRequest request, CancellationToken cancellationToken = default)
@@ -380,8 +467,29 @@ public sealed class ClaudeRunner
             env = new Dictionary<string, string> { [ClaudeAuth.TokenEnvVar] = token };
         }
 
-        var args = BuildArguments(request.SystemPrompt, model, ClaudeOptions.ResolveEffort(request.Effort), request.Tools, request.Code);
-        // A neutral directory so no project's CLAUDE.md or settings are picked up.
+        ClaudeRunFiles files;
+        try
+        {
+            files = ClaudeRunFiles.Write(request.SystemPrompt, request.Tools?.McpConfigJson());
+        }
+        catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
+        {
+            return ClaudeResult.Fail(ClaudeErrorKind.Failed, "Could not write the prompt file for Claude: " + ex.Message, model, TimeSpan.Zero);
+        }
+
+        using var runFiles = files;
+        var args = BuildArguments(files, model, ClaudeOptions.ResolveEffort(request.Effort), request.Tools, request.Code);
+        if (UnsafeForLauncher(exe, args) is not null)
+        {
+            return ClaudeResult.Fail(
+                ClaudeErrorKind.Failed,
+                "Claude was not started: " + Path.GetFileName(exe) + " is a script launcher and one of the options would not reach Claude intact, "
+                + "so its limits could be lost. Set CSHUBBEN_CLAUDE_PATH to claude.exe.",
+                model,
+                TimeSpan.Zero);
+        }
+
+        // A neutral directory unless code access was asked for; project settings are never loaded (--setting-sources user).
         var process = new ProcessRequest(exe, args, request.UserPrompt, env, request.Timeout)
         {
             WorkingDirectory = request.Code?.Directory ?? Path.GetTempPath(),

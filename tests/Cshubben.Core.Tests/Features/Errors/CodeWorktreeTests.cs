@@ -84,7 +84,7 @@ public class CodeWorktreeTests
     [Fact]
     public void Without_code_access_the_built_in_tools_stay_off_as_before()
     {
-        var args = ClaudeRunner.BuildArguments("sys", "haiku", null);
+        var args = ClaudeRunner.BuildArguments(ClaudeRunFiles.At("sys.txt"), "haiku", null);
 
         Assert.Equal("", args[args.IndexOf("--tools") + 1]);
         Assert.DoesNotContain("--permission-mode", args);
@@ -94,7 +94,7 @@ public class CodeWorktreeTests
     [Fact]
     public void Code_access_allows_exactly_read_grep_and_glob_refuses_anything_else_and_caps_steps_and_cost()
     {
-        var args = ClaudeRunner.BuildArguments("sys", "haiku", null, null, new ClaudeCodeAccess("c:/temp/x", 20, 0.5));
+        var args = ClaudeRunner.BuildArguments(ClaudeRunFiles.At("sys.txt"), "haiku", null, null, new ClaudeCodeAccess("c:/temp/x", 20, 0.5));
 
         Assert.Equal("Read,Grep,Glob", args[args.IndexOf("--tools") + 1]);
         Assert.Equal("Read(/**),Grep(/**),Glob(/**)", args[args.IndexOf("--allowedTools") + 1]);
@@ -112,7 +112,7 @@ public class CodeWorktreeTests
     {
         var tools = new ClaudeToolAccess("cshubben", "http://127.0.0.1:1/mcp/", "tok", new[] { "mcp__cshubben__get_log_lines" }, 15);
 
-        var args = ClaudeRunner.BuildArguments("sys", "haiku", null, tools, new ClaudeCodeAccess("c:/temp/x", 25, 1.0));
+        var args = ClaudeRunner.BuildArguments(ClaudeRunFiles.At("sys.txt", "mcp.json"), "haiku", null, tools, new ClaudeCodeAccess("c:/temp/x", 25, 1.0));
 
         Assert.Equal("mcp__cshubben__get_log_lines,Read(/**),Grep(/**),Glob(/**)", args[args.IndexOf("--allowedTools") + 1]);
         Assert.Equal("25", args[args.IndexOf("--max-turns") + 1]);

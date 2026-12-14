@@ -20,7 +20,14 @@ public interface INoteStore
     /// <summary>Creates or replaces a note. Attachments are managed only through AddAttachmentAsync.</summary>
     Task SaveAsync(Note note);
 
+    /// <summary>Removes the note and its attachments from the list. They are kept aside so <see cref="RestoreAsync"/> can bring them back.</summary>
     Task DeleteAsync(string id);
+
+    /// <summary>
+    /// Brings back a deleted note with its attachments. False when there is nothing kept for this id, or when a note
+    /// with the id exists again (nothing is overwritten).
+    /// </summary>
+    Task<bool> RestoreAsync(string id);
 
     /// <summary>Stores a file next to the note. The file name must be a plain name without folders.</summary>
     Task AddAttachmentAsync(string noteId, string fileName, Stream content);

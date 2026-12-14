@@ -115,9 +115,11 @@ static class PageRegistry
         ReviewPage.Snapshot = c.Snapshot;
         ReviewPage.PullRequestId = c.SelectedId ?? AppOptions.SelectedPr;
         ReviewPage.InitialFile = null;
+        ReviewPage.OpenSettings = c.OpenSettings;
         if (c.Services.GitHub is { } hub)
         {
-            // Writes stay in dry-run until the user opts in from Settings (not wired yet), so nothing is sent by accident.
+            // Writes are refused (not simulated) until the user opts in from Settings, so nothing is sent by accident
+            // and nothing is reported as sent that was not.
             _liveReview ??= new GitHubReviewData(hub.Rest, hub.GraphQl, hub.Writer) { DryRun = true };
             _liveReview.DryRun = !c.Services.Settings.AllowGitHubWrites;
             ReviewPage.Data = _liveReview;

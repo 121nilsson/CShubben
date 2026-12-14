@@ -6,6 +6,7 @@ public sealed class InMemoryNoteStore : INoteStore
     private readonly object _gate = new();
     private readonly Dictionary<string, Note> _notes = new(StringComparer.Ordinal);
     private readonly Dictionary<string, byte[]> _files = new(StringComparer.Ordinal);
+    private readonly Dictionary<string, (Note Note, Dictionary<string, byte[]> Files)> _deleted = new(StringComparer.Ordinal);
     private long _version;
 
     public InMemoryNoteStore(IEnumerable<Note>? notes = null)
@@ -62,13 +63,29 @@ public sealed class InMemoryNoteStore : INoteStore
     {
         lock (_gate)
         {
-            _notes.Remove(id);
             var prefix = id + "/";
+            var files = new Dictionary<string, byte[]>(StringComparer.Ordinal);
             foreach (var key in _files.Keys.Where(k => k.StartsWith(prefix, StringComparison.Ordinal)).ToList())
+            {
+                files[key] = _files[key];
                 _files.Remove(key);
+            }
+            if (_notes.Remove(id, out var note)) _deleted[id] = (note, files);
         }
         Bump();
         return Task.CompletedTask;
+    }
+
+    public Task<bool> RestoreAsync(string id)
+    {
+        lock (_gate)
+        {
+            if (_notes.ContainsKey(id) || !_deleted.Remove(id, out var kept)) return Task.FromResult(false);
+            _notes[id] = kept.Note;
+            foreach (var (key, bytes) in kept.Files) _files[key] = bytes;
+        }
+        Bump();
+        return Task.FromResult(true);
     }
 
     public Task AddAttachmentAsync(string noteId, string fileName, Stream content)

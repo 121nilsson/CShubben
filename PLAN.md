@@ -65,6 +65,10 @@ quote (the nearest when several do and one is clearly nearest); a quote that is 
 drops the finding, and the panel lists what was dropped and why. Each surviving finding has **Add as comment** (a draft in the pending review, editable, posted only
 on submit), **Go to line** and **Dismiss**. Uses `ClaudeFeature.Review` for model and effort. Like "Ask Claude" it also gets the PR context (`PrContext`: review threads, failing checks, linked issues, repository rules, commits; `Prompts.WithPrContext`) and the PR lookup tools (`PrTools` through `McpToolHost`, with `ToolStatus` under the panel saying whether they worked). What you do with a finding is kept (`FindingOutcomeStore`, `finding-outcomes.json`: used as a comment or dismissed, titles only) and up to 3 of each for the same repository go into the next review prompt as calibration; the panel shows the totals. Not verified with a real review: answer quality, cost,
 how often the quote check drops a good finding.
+**Writes off** (the default): the live adapter refuses a write others would see (submit, reply, resolve, edit, delete) with a plain "Nothing was sent" message
+instead of simulating it (`ReviewWrites`, `ReviewWritesOffException`, `IReviewData.RefusesWrites`); pending comments and the summary stay as drafts, the submit
+dialog is disabled with the reason, and a strip under the header links to Settings. Viewed marks stay local. The demo adapter still simulates in memory.
+Not seen in a screenshot yet (the demo never shows it).
 Not built: markdown preview and @mentions in the composer, a risk-ordered file list, a way to see or clear the kept outcomes (
 the file is plain JSON), a key for the Claude review, a single always-visible "next unresolved thread / unviewed file" button
 (`NextUnviewedFile` exists in `ReviewSession`).
@@ -92,11 +96,18 @@ Not verified: speed and memory on a large real solution.
   suggestions) behind "Allow writes to GitHub" in Settings (dry run otherwise), Actions and deployments (Drift), repository directory with watch and Important flags.
 - **Linear** (`Features/Linear`): client, page and detail panel, PR↔issue reconciliation, create/link issue from a PR, note or error group.
   Not built: team board / cycle progress view.
-- **Claude** (`Features/Claude`; the last Today's briefing is kept in `briefing.json` per GitHub user and shown again after a restart: `BriefingStore`): `claude -p` runner, locator, prompts with untrusted-data framing, model and effort per function (`ClaudeFeature`,
+- **Claude** (`Features/Claude`; the last Today's briefing is kept in `briefing.json` per GitHub user and shown again after a restart: `BriefingStore`): `claude -p` runner, locator, prompts with untrusted-data framing,
+  the system prompt and the MCP configuration in private temp files (`ClaudeRunFiles`; nothing free-form on the command line, because the npm `claude.cmd`
+  launcher cut every option after the first line break, limits included; a launcher that would still mangle an option is refused, `UnsafeForLauncher`),
+  `--setting-sources user` so a `.claude/settings.json` in the working directory never loads (checked with Claude Code 2.1.332: a project SessionStart hook
+  ran in `-p` mode without it, and did not with it; this matters for "Review with code", whose directory is the pull request's own files), model and effort per function (`ClaudeFeature`,
   `AppSettings.ClaudeProfiles`; order: user choice, function default, general setting). Used for the overview briefing, PR summary / explain / questions,
   review draft, code questions, the **Claude page** (`Features/Digest`: summaries of merged PRs for yesterday / 7 / 30 days / this year, free question,
   per-run override; runs only on a button press) and Errors analysis.
 - **Notes** (`Features/Notes`): file-backed markdown store with attachments, search, links to PRs and issues, Notes page; Claude answers and drafts can be saved to notes.
+  The editor saves by itself (`NoteDraft`: after 1.2 s without typing, when another note is opened and when the page is left; a failed save keeps the note open).
+  Delete moves the note and its attachments to `.trash/` in the notes folder for 30 days (`FileNoteStore.TrashDays`) and the list offers Undo (`RestoreAsync`).
+  Not built: a view of the trash; autosave and Undo have not been seen in a screenshot.
 - **Notifications** (`Features/Notifications` + `BackgroundWatch`): CI failed, changes requested, re-review, review requested, mention, ready to merge, approved,
   new PR in an important repo, main red, deploy failed, Linear assigned / out of sync, error spike. Mute, quiet hours, digest, seen-set; the first check is a baseline.
   Drift (important repos) every 5 min, Linear every 3 min, errors every 5 min, all after a refresh and only while the app runs (the tray keeps it alive).
@@ -211,8 +222,8 @@ No real token existed in the sandbox, so none of these have been seen working:
 - Errors signatures: whether the MCP tool accepts `let`, `materialize`, `make-series`, `arg_max` next to other aggregates and 14 days of `hours`; whether
   dynamic columns come back as arrays or strings (both are read); whether the apps send `OriginalFormat`; what the 14 day query costs every 5 minutes.
 - Errors: the Loki and KQL queries for lines around an error, Azure's 170 h lookback and the retention probe, deployments that went `inactive`, the spike toast.
-- Errors lookup tools: does the installed Claude Code accept `--mcp-config` as inline JSON with `type: http` and a header, do `--allowedTools` and `--max-turns`
-  behave as assumed in `-p` mode, does `HttpListener` on 127.0.0.1 start without admin rights (if not, the analysis silently runs without tools), what an
+- Errors lookup tools: does the installed Claude Code connect to the server in the `--mcp-config` file (`type: http` and a header; 2.1.332 accepts the file and
+  the other options and answers, checked by hand without a server behind it), do `--allowedTools` and `--max-turns` behave as assumed in `-p` mode, does `HttpListener` on 127.0.0.1 start without admin rights (if not, the analysis silently runs without tools), what an
   analysis costs.
 - Speed of the caches against a real account; the Settings repository list (Important toggle) and dark Settings/Notes have not been seen in a screenshot.
 

@@ -30,8 +30,15 @@ public class ClaudeRunnerTests
     [Fact]
     public async Task Runs_headless_with_no_tools_and_prompt_on_stdin()
     {
-        var fake = new FakeProcessRunner(Out(Ok));
-        var result = await Runner(fake).RunAsync(new ClaudeRequest("SYSTEM TEXT", "USER TEXT"));
+        string? systemPromptOnDisk = null;
+        string? promptFile = null;
+        var fake = new FakeProcessRunner(request =>
+        {
+            promptFile = request.Arguments[request.Arguments.ToList().IndexOf("--system-prompt-file") + 1];
+            systemPromptOnDisk = File.ReadAllText(promptFile);
+            return Out(Ok);
+        });
+        var result = await Runner(fake).RunAsync(new ClaudeRequest("SYSTEM TEXT\nSECOND LINE", "USER TEXT"));
 
         var call = Assert.Single(fake.Calls);
         Assert.Equal("/bin/claude", call.FileName);
@@ -41,7 +48,12 @@ public class ClaudeRunnerTests
         Assert.Contains("--no-session-persistence", call.Arguments);
         Assert.Contains("--disable-slash-commands", call.Arguments);
         Assert.Contains("--strict-mcp-config", call.Arguments);
-        Assert.True(HasPair(call.Arguments, "--system-prompt", "SYSTEM TEXT"));
+        // The system prompt is in a file while Claude runs, never on the command line, and the file is gone afterwards.
+        Assert.Equal("SYSTEM TEXT\nSECOND LINE", systemPromptOnDisk);
+        Assert.DoesNotContain(call.Arguments, a => a.Contains("SYSTEM TEXT", StringComparison.Ordinal));
+        Assert.DoesNotContain("--system-prompt", call.Arguments);
+        Assert.False(File.Exists(promptFile));
+        Assert.True(HasPair(call.Arguments, "--setting-sources", "user"));
         Assert.True(HasPair(call.Arguments, "--model", "sonnet"));
         Assert.Equal("USER TEXT", call.StdIn);
         Assert.DoesNotContain("USER TEXT", call.Arguments);
@@ -266,5 +278,114 @@ public class ClaudeOutputParserTests
     public void Auth_errors_are_recognised(string message, bool expected)
     {
         Assert.Equal(expected, ClaudeAuth.IsAuthError(message));
+    }
+}
+
+/// <summary>Nothing free-form on the command line, and no settings from the working directory.</summary>
+public class ClaudeRunnerArgumentSafetyTests
+{
+    private const string Ok =
+        "{\"type\":\"result\",\"subtype\":\"success\",\"is_error\":false,\"duration_ms\":1234,\"result\":\"Hello\",\"total_cost_usd\":0.0123}";
+
+    private static ClaudeRunner Runner(FakeProcessRunner fake, string? exe = "/bin/claude") => new(fake, () => exe, () => null);
+
+    private static ProcessResult Out(string stdout) => new(0, stdout, "");
+
+    private static readonly ClaudeToolAccess Lookup =
+        new("cshubben", "http://127.0.0.1:5000/mcp/", "tok-secret-123", new[] { "mcp__cshubben__get_file" }, 12);
+
+    [Fact]
+    public async Task The_mcp_configuration_with_its_token_is_in_a_file_only_while_claude_runs()
+    {
+        string? configPath = null;
+        string? configOnDisk = null;
+        var fake = new FakeProcessRunner(request =>
+        {
+            configPath = request.Arguments[request.Arguments.ToList().IndexOf("--mcp-config") + 1];
+            configOnDisk = File.ReadAllText(configPath);
+            return Out(Ok);
+        });
+
+        await Runner(fake).RunAsync(new ClaudeRequest("SYS", "USER") { Tools = Lookup });
+
+        Assert.Equal(Lookup.McpConfigJson(), configOnDisk);
+        Assert.DoesNotContain(Assert.Single(fake.Calls).Arguments, a => a.Contains("tok-secret-123", StringComparison.Ordinal));
+        Assert.False(File.Exists(configPath));
+        Assert.False(Directory.Exists(Path.GetDirectoryName(configPath)));
+    }
+
+    [Fact]
+    public async Task The_files_are_removed_when_the_run_fails_too()
+    {
+        string? promptFile = null;
+        var fake = new FakeProcessRunner(request =>
+        {
+            promptFile = request.Arguments[request.Arguments.ToList().IndexOf("--system-prompt-file") + 1];
+            throw new IOException("pipe broke");
+        });
+
+        var result = await Runner(fake).RunAsync(new ClaudeRequest("SYS", "USER"));
+
+        Assert.False(result.Success);
+        Assert.NotNull(promptFile);
+        Assert.False(File.Exists(promptFile));
+    }
+
+    [Fact]
+    public void Every_limit_comes_before_the_file_paths_and_only_user_settings_are_loaded()
+    {
+        var args = ClaudeRunner.BuildArguments(
+            ClaudeRunFiles.At("c:/t/system-prompt.txt", "c:/t/mcp.json"), "sonnet", "high", Lookup, new ClaudeCodeAccess("c:/repo", 25, 1.0));
+
+        // A hook in the reviewed repository's own .claude/settings.json must never load: the working directory is the pull request's files.
+        Assert.Equal("user", args[args.IndexOf("--setting-sources") + 1]);
+        var firstPath = args.IndexOf("--mcp-config");
+        foreach (var limit in new[] { "--tools", "--strict-mcp-config", "--setting-sources", "--allowedTools", "--max-turns", "--permission-mode", "--max-budget-usd" })
+            Assert.InRange(args.IndexOf(limit), 0, firstPath - 1);
+        Assert.Equal("c:/t/system-prompt.txt", args[^1]);
+        Assert.Equal("--system-prompt-file", args[^2]);
+        Assert.DoesNotContain("--system-prompt", args);
+        Assert.All(args, a => Assert.DoesNotContain('\n', a));
+    }
+
+    [Fact]
+    public void Lookup_tools_without_a_configuration_file_are_refused()
+    {
+        Assert.Throws<ArgumentException>(() => ClaudeRunner.BuildArguments(ClaudeRunFiles.At("sys.txt"), "sonnet", null, Lookup));
+    }
+
+    [Theory]
+    [InlineData("C:\\tools\\claude.exe", "two\nlines", false)]
+    [InlineData("/usr/bin/claude", "a & b", false)]
+    [InlineData("C:\\npm\\claude.cmd", "Read(/**),Grep(/**),Glob(/**)", false)]
+    [InlineData("C:\\npm\\claude.cmd", "C:\\Users\\Some One\\AppData\\Local\\Temp\\cshubben-claude\\abc\\mcp.json", false)]
+    [InlineData("C:\\npm\\claude.cmd", "", false)]
+    [InlineData("C:\\npm\\claude.cmd", "two\nlines", true)]
+    [InlineData("C:\\npm\\claude.CMD", "carriage\rreturn", true)]
+    [InlineData("C:\\npm\\claude.bat", "say \"hi\"", true)]
+    [InlineData("C:\\npm\\claude.cmd", "a & b", true)]
+    [InlineData("C:\\npm\\claude.cmd", "100%", true)]
+    [InlineData("C:\\npm\\claude.cmd", "a | b", true)]
+    [InlineData("C:\\npm\\claude.cmd", "a > b", true)]
+    [InlineData("C:\\npm\\claude.cmd", "a ^ b", true)]
+    public void A_script_launcher_only_gets_arguments_cmd_passes_on_unchanged(string exe, string argument, bool unsafeForLauncher)
+    {
+        var found = ClaudeRunner.UnsafeForLauncher(exe, new[] { "-p", argument });
+
+        Assert.Equal(unsafeForLauncher, found is not null);
+        if (unsafeForLauncher) Assert.Equal(argument, found);
+    }
+
+    [Fact]
+    public async Task Through_the_npm_cmd_launcher_the_real_arguments_are_safe_so_claude_still_runs()
+    {
+        var fake = new FakeProcessRunner(Out(Ok));
+
+        var result = await Runner(fake, exe: Path.Combine(Path.GetTempPath(), "claude.cmd"))
+            .RunAsync(new ClaudeRequest("Line one.\nLine two with \"quotes\" & 100%.", "USER") { Tools = Lookup, Effort = "high" });
+
+        var call = Assert.Single(fake.Calls);
+        Assert.Null(ClaudeRunner.UnsafeForLauncher(call.FileName, call.Arguments));
+        Assert.True(result.Success);
     }
 }

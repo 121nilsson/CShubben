@@ -501,7 +501,7 @@ public class ClaudeToolAccessTests
     [Fact]
     public void Without_tools_the_arguments_are_unchanged()
     {
-        var args = ClaudeRunner.BuildArguments("sys", "sonnet", null);
+        var args = ClaudeRunner.BuildArguments(ClaudeRunFiles.At("sys.txt"), "sonnet", null);
 
         Assert.DoesNotContain("--mcp-config", args);
         Assert.DoesNotContain("--allowedTools", args);
@@ -512,7 +512,7 @@ public class ClaudeToolAccessTests
     [Fact]
     public void With_tools_only_that_server_its_tools_and_a_turn_limit_are_allowed()
     {
-        var args = ClaudeRunner.BuildArguments("sys", "sonnet", null, Access);
+        var args = ClaudeRunner.BuildArguments(ClaudeRunFiles.At("sys.txt", "mcp.json"), "sonnet", null, Access);
 
         Assert.Contains("--strict-mcp-config", args);
         var toolsIndex = args.IndexOf("--tools");
@@ -520,7 +520,10 @@ public class ClaudeToolAccessTests
         Assert.Equal("mcp__cshubben__get_file,mcp__cshubben__get_diff", args[args.IndexOf("--allowedTools") + 1]);
         Assert.Equal("15", args[args.IndexOf("--max-turns") + 1]);
 
-        var config = JsonNode.Parse(args[args.IndexOf("--mcp-config") + 1])!;
+        // The configuration holds the token, so the command line carries only the path of the file it is written to.
+        Assert.Equal("mcp.json", args[args.IndexOf("--mcp-config") + 1]);
+        Assert.DoesNotContain(args, a => a.Contains("tok123", StringComparison.Ordinal));
+        var config = JsonNode.Parse(Access.McpConfigJson())!;
         var server = config["mcpServers"]!["cshubben"]!;
         Assert.Equal("http", server["type"]!.GetValue<string>());
         Assert.Equal("http://127.0.0.1:5000/mcp/", server["url"]!.GetValue<string>());

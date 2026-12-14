@@ -255,6 +255,11 @@ sealed partial class ReviewWorkspace : Component<ReviewBundle>
         catch (OperationCanceledException)
         {
         }
+        catch (ReviewWritesOffException ex)
+        {
+            // Not a failure: writes are off. Undo the optimistic change and say plainly that nothing was sent.
+            Update(s => (rollback is null ? s : rollback(s)) with { Error = string.Empty, Info = ex.Message });
+        }
         catch (Exception ex)
         {
             var message = ex.Message.Length == 0 ? "Something went wrong." : ex.Message;
@@ -575,10 +580,22 @@ sealed partial class ReviewWorkspace : Component<ReviewBundle>
 
     private Element BuildBanner()
     {
-        if (S.Error.Length > 0) return BannerView(S.Error, Tone.Danger);
-        if (S.Info.Length > 0) return BannerView(S.Info, Tone.Neutral);
-        return Empty();
+        var message = S.Error.Length > 0 ? BannerView(S.Error, Tone.Danger)
+            : S.Info.Length > 0 ? BannerView(S.Info, Tone.Neutral)
+            : null;
+        if (!Data.RefusesWrites) return message ?? Empty();
+        return message is null ? WritesOffStrip() : FlexColumn(WritesOffStrip(), message);
     }
+
+    /// <summary>Always visible while writes are off, so a reviewer knows before typing that nothing will be sent.</summary>
+    private static Element WritesOffStrip() =>
+        Border(Grid(
+                columns: [GridSize.Star(), GridSize.Auto],
+                rows: [GridSize.Auto],
+                TextBlock(ReviewWrites.Notice).TextWrapping().Foreground(Kit.Fg(Tone.Warning)).VAlign(VerticalAlignment.Center).Grid(column: 0),
+                Button("Open Settings", () => Pages.ReviewPage.OpenSettings?.Invoke()).SubtleButton()
+                    .AutomationName("Open Settings to allow writes to GitHub").Grid(column: 1)))
+            .Background(Kit.Bg(Tone.Warning)).Padding(16, 6);
 
     private Element BannerView(string text, Tone tone) =>
         Border(Grid(
@@ -598,6 +615,7 @@ sealed partial class ReviewWorkspace : Component<ReviewBundle>
             own,
             S.Busy,
             S.Error,
+            Data.RefusesWrites ? ReviewWrites.SubmitBlocked(S.Session.Pending.Count) : string.Empty,
             Submit,
             (verdict, summary) => Update(s => s with { SubmitOpen = false, Session = s.Session.WithSummary(summary).WithVerdict(verdict) }));
         return Component<SubmitDialog, SubmitProps>(props).WithKey("submit-dialog");
