@@ -50,6 +50,7 @@ static class AppDiagnostics
         {
             checks.Add(BuiltInChecks.DataDirectoryWritable("Data folder", services.DataFolder));
             checks.Add(BuiltInChecks.DataDirectoryWritable("Notes folder", services.NotesFolder));
+            checks.Add(BuiltInChecks.CrashLog("Error reports", CrashReporting.Directory, DateTimeOffset.UtcNow));
         }
 
         return checks;
@@ -147,7 +148,8 @@ static class AppDiagnostics
         }
         catch (JsonException)
         {
-            return DiagnosticResult.Warn(name, "settings.json is damaged; defaults are in use and the next save replaces it.");
+            return DiagnosticResult.Warn(name, "settings.json is damaged; defaults are in use and the next save replaces it. "
+                + (services.SettingsStore.LoadIssue?.KeptCopy is { } kept ? "Its content was kept as " + kept + "." : "A copy is kept when the app starts."));
         }
         catch (Exception ex) when (ex is IOException or UnauthorizedAccessException)
         {

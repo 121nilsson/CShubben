@@ -42,6 +42,16 @@ sealed class AppRoot : Component
         var (refreshing, setRefreshing) = UseState(false, true);
         var (now, setNow) = UseState(MinuteOf(DateTimeOffset.UtcNow), true);
         var (settings, setSettings) = UseState(services.Settings);
+        // Start-up problems the user must hear about once: a settings file that could not be used, and an error that was survived.
+        var (settingsIssue, setSettingsIssue) = UseState(services.SettingsStore.LoadIssue);
+        var (survived, setSurvived) = UseState<SurvivedError?>(null, true);
+        UseEffect(() =>
+        {
+            CrashReporting.HookUi();
+            Action<string?> onReported = path => setSurvived(new SurvivedError(path));
+            CrashReporting.Reported += onReported;
+            return () => CrashReporting.Reported -= onReported;
+        }, Array.Empty<object>());
 
         UseEffect(() => PagePrefetch.RecordVisit(page), page);
 
@@ -330,6 +340,25 @@ sealed class AppRoot : Component
                 : FailureView.Banner(error, Refresh, OpenSettings));
         }
 
+        if (settingsIssue is not null)
+        {
+            var folder = services.SettingsStore is FileSettingsStore file ? Path.GetDirectoryName(file.FilePath) : null;
+            banners.Add(FailureView.Strip(Tone.Warning, "Your settings were not loaded", settingsIssue.Message,
+                folder is null ? Empty() : Button("Open folder", () => Shell.OpenFolder(folder)).AutomationName("Open the settings folder"),
+                Button("Dismiss", () => setSettingsIssue(null)).AutomationName("Dismiss the settings warning")));
+        }
+
+        if (survived is not null)
+        {
+            banners.Add(FailureView.Strip(Tone.Warning, "Something went wrong",
+                survived.Report is null
+                    ? "An unexpected error was caught and the app kept running. If something looks wrong, restart it."
+                    : "An unexpected error was caught and the app kept running. A report was saved as " + Path.GetFileName(survived.Report)
+                        + ". If something looks wrong, restart the app.",
+                survived.Report is null ? Empty() : Button("Open report", () => Shell.OpenPath(survived.Report)).AutomationName("Open the error report"),
+                Button("Dismiss", () => setSurvived(null)).AutomationName("Dismiss the error notice")));
+        }
+
         if (notice is not null)
             banners.Add(FailureView.Strip(Tone.Accent, "Demo data", notice,
                 Button("Open Settings", OpenSettings).AutomationName("Open Settings"),
@@ -404,3 +433,6 @@ sealed class AppRoot : Component
         _ => ElementTheme.Default,
     };
 }
+
+/// <summary>An error on the UI thread that the app survived, and the saved report (null when it could not be saved).</summary>
+sealed record SurvivedError(string? Report);

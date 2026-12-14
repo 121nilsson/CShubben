@@ -121,6 +121,14 @@ Not verified: speed and memory on a large real solution.
 - **Stats**: merged PRs by the viewer and reviews given over 12 weeks (GraphQL search); demo data only in `--demo` or without a connection (with a banner).
 - **Cache** (`Features/Cache`): disk snapshot cache plus in-memory page caches (`SnapshotCache`, `StaleCache`, `PageCaches`).
 - **Diagnostics**: Settings card and `Cshubben.exe --smoke` (read-only report to `smoke-report.txt`); failure classifier with calm error and empty states.
+- **Robust start** (`Program.cs`): one app per data folder (`SingleInstance`: named mutex; a second start asks the first to show its window and
+  ends, waiting 3 s first so a restart after an update still works; `--demo` and `--smoke` are exempt). A settings file that cannot be used is
+  never saved over without a copy (`FileSettingsStore.LoadIssue`: `settings.damaged-<time>.json` at load, `settings.unread-<time>.json` before
+  the first save; 5 of each kept) and the shell says so. Errors nothing caught are saved to `logs/crash-<time>.txt` in the data folder
+  (`CrashLog`, tokens removed, 10 kept; also a check in the diagnostics report). One error on the UI thread is survived with a notice, three
+  within 10 s end the app (`CrashPolicy`).
+  Not verified: the real app started twice (the guard was run with real processes in a test harness only), a real crash in the running app, and the
+  buttons of the two notices (the strips themselves were seen in a local screenshot).
 
 ## Errors module (optional, off by default: `AppSettings.Errors.Enabled`)
 Goal: see when errors spike per application, tie the spike to the deploy that probably caused it, and let Claude analyse it. Off means no sidebar or palette
