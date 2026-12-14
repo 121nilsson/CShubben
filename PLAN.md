@@ -92,7 +92,8 @@ crossing reduction, project lanes and a node sheet; TypeScript via a Node analyz
 Not verified: speed and memory on a large real solution.
 
 ## Integrations (all wired to the UI)
-- **GitHub** (`Features/GitHub`): GraphQL + REST client, token from env or `gh auth token`, feed, PR lists, review data, write actions (merge, approve, comments,
+- **GitHub** (`Features/GitHub`): GraphQL + REST client, token from env or `gh auth token` (read again after a 401 and by Test connection, on the same
+  connection: `GitHubHubData.ReconnectAsync`, so `gh auth login` works without a restart; not tried with a really expired token), feed, PR lists, review data, write actions (merge, approve, comments,
   suggestions) behind "Allow writes to GitHub" in Settings (dry run otherwise), Actions and deployments (Drift), repository directory with watch and Important flags.
 - **Linear** (`Features/Linear`): client, page and detail panel, PR↔issue reconciliation, create/link issue from a PR, note or error group.
   Not built: team board / cycle progress view.
@@ -110,7 +111,9 @@ Not verified: speed and memory on a large real solution.
   Not built: a view of the trash; autosave and Undo have not been seen in a screenshot.
 - **Notifications** (`Features/Notifications` + `BackgroundWatch`): CI failed, changes requested, re-review, review requested, mention, ready to merge, approved,
   new PR in an important repo, main red, deploy failed, Linear assigned / out of sync, error spike. Mute, quiet hours, digest, seen-set; the first check is a baseline.
-  Drift (important repos) every 5 min, Linear every 3 min, errors every 5 min, all after a refresh and only while the app runs (the tray keeps it alive).
+  Drift (important repos) every 5 min, Linear every 3 min, errors every 5 min, at every refresh attempt and only while the app runs (the tray keeps it alive).
+  Errors and Linear are still checked while GitHub is down, rate limited or rejects the token (`WatchSchedule`; Linear uses the last snapshot); only Drift waits.
+  A repo that could not be read keeps its last known state (`WatchDiff.KeepUnread`), so main turning red during an unreadable check is still reported.
 - **Stats**: merged PRs by the viewer and reviews given over 12 weeks (GraphQL search); demo data only in `--demo` or without a connection (with a banner).
 - **Cache** (`Features/Cache`): disk snapshot cache plus in-memory page caches (`SnapshotCache`, `StaleCache`, `PageCaches`).
 - **Diagnostics**: Settings card and `Cshubben.exe --smoke` (read-only report to `smoke-report.txt`); failure classifier with calm error and empty states.

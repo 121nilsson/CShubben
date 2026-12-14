@@ -61,6 +61,21 @@ public sealed class GitHubHubData : IHubData
         return new GitHubHubData(new GitHubRest(http ?? new HttpClient(), token), options);
     }
 
+    /// <summary>
+    /// Resolves the token again (environment, then gh CLI) and uses it from now on. Call it after GitHub rejected the
+    /// credentials: the token is otherwise read once at start, so an expired one, or signing in again with
+    /// <c>gh auth login</c>, needed a restart. Returns true when the token changed. Throws <see cref="GitHubAuthException"/>
+    /// when there is no token at all any more; the old one then stays in use.
+    /// </summary>
+    public async Task<bool> ReconnectAsync(
+        ICommandRunner? runner = null,
+        Func<string, string?>? getEnvironmentVariable = null,
+        CancellationToken cancellationToken = default)
+    {
+        var token = await GitHubToken.ResolveAsync(runner, getEnvironmentVariable, cancellationToken).ConfigureAwait(false);
+        return Rest.UseToken(token);
+    }
+
     public async Task<HubSnapshot> LoadAsync(CancellationToken cancellationToken = default)
     {
         var warnings = new List<string>();

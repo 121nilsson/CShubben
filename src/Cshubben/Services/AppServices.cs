@@ -178,8 +178,26 @@ sealed class AppServices
         }
     }
 
-    /// <summary>Forget the GitHub connection so the next load resolves the token again.</summary>
-    public void ResetGitHub() => GitHub = null;
+    /// <summary>
+    /// Reads the GitHub token again (environment, then gh CLI) and uses it on the existing connection. Called after GitHub
+    /// rejected the credentials and before a connection test, so signing in again with <c>gh auth login</c> works without
+    /// a restart. True when the token changed. Never throws; gives up after 15 s so a hanging gh cannot stall refreshing.
+    /// </summary>
+    public async Task<bool> ReconnectGitHubAsync(CancellationToken cancellationToken = default)
+    {
+        var gh = GitHub;
+        if (gh is null) return false;
+        using var limit = CancellationTokenSource.CreateLinkedTokenSource(cancellationToken);
+        limit.CancelAfter(TimeSpan.FromSeconds(15));
+        try
+        {
+            return await gh.ReconnectAsync(null, null, limit.Token);
+        }
+        catch (Exception ex) when (ex is GitHubAuthException or OperationCanceledException)
+        {
+            return false; // no token to be found, or gh did not answer: the old token stays and the banner explains
+        }
+    }
 
     /// <summary>Which source a GitHub token would come from: environment variable, gh CLI, or none.</summary>
     public async Task<GitHubTokenInfo> ProbeGitHubTokenAsync(CancellationToken cancellationToken = default)
@@ -214,6 +232,7 @@ sealed class AppServices
             await GetHubDataAsync(cancellationToken);
             var gh = GitHub;
             if (gh is null) return new ConnectionResult(false, DemoReason ?? "No GitHub token found.");
+            await ReconnectGitHubAsync(cancellationToken); // test the token there is now, not the one read at start
             var response = await gh.Rest.GetAsync(GitHubRest.ApiBase + "/user", null, cancellationToken);
             var login = response.Json is { } json ? JsonRead.Str(json, "login") : null;
             return new ConnectionResult(true, login is null ? "Connected." : "Connected as " + login + ".");

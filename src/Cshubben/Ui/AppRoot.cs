@@ -52,6 +52,11 @@ sealed class AppRoot : Component
         var paneReady = UseRef(false);
         var paneHooked = UseRef(false);
         var pausedUntil = UseRef<DateTimeOffset?>(null);
+        // Handlers of the refresh timer come from the first render, so they read the latest snapshot through a ref.
+        var latestSnapshot = UseRef<HubSnapshot?>(null);
+        latestSnapshot.Current = snapshot ?? latestSnapshot.Current;
+        // Set when GitHub rejected the credentials: the next attempt (timer or Retry) reads the token again first.
+        var tokenRejected = UseRef(false);
         var windowActive = UseRef(true);
         var intervalSeconds = UseRef(AppSettings.DefaultRefreshSeconds);
         var isActive = UseIsActive();
@@ -66,7 +71,14 @@ sealed class AppRoot : Component
             try
             {
                 var data = await services.GetHubDataAsync();
+                if (tokenRejected.Current)
+                {
+                    tokenRejected.Current = false;
+                    await services.ReconnectGitHubAsync();
+                }
+
                 var loaded = await data.LoadAsync();
+                latestSnapshot.Current = loaded;
                 setSnapshot(loaded);
                 if (!services.IsDemo) _ = Task.Run(() => SnapshotCache.TrySave(AppPaths.DataDirectory, loaded));
                 IntegrationWiring.AttachGitHub(services);
@@ -88,6 +100,9 @@ sealed class AppRoot : Component
                 setError(failure);
                 // While rate limited, do not let the background timer hammer the API; a manual Retry still works.
                 pausedUntil.Current = failure.Kind == Cshubben.Core.Shared.FailureKind.RateLimited ? failure.RetryAt : null;
+                tokenRejected.Current = failure.Kind == Cshubben.Core.Shared.FailureKind.InvalidCredentials;
+                // Error logs and Linear are not GitHub: keep watching them with the snapshot there is.
+                BackgroundWatch.Tick(latestSnapshot.Current, services.Settings, services.IsDemo, services, gitHubReachable: false);
             }
             finally
             {
@@ -128,6 +143,11 @@ sealed class AppRoot : Component
                             {
                                 elapsed = 0;
                                 await RefreshAsync();
+                            }
+                            else if (!services.ForcedDemo)
+                            {
+                                // Paused for GitHub's rate limit: the checks that do not use GitHub go on (they throttle themselves).
+                                BackgroundWatch.Tick(latestSnapshot.Current, services.Settings, services.IsDemo, services, gitHubReachable: false);
                             }
                         }
                     }

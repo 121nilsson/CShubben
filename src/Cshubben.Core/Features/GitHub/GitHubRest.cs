@@ -57,7 +57,7 @@ public sealed class GitHubRest
     public const string ApiBase = "https://api.github.com";
 
     private readonly HttpClient _http;
-    private readonly string _token;
+    private volatile string _token;
     private readonly Func<TimeSpan, CancellationToken, Task> _delay;
 
     public GitHubRest(HttpClient http, string token, Func<TimeSpan, CancellationToken, Task>? delay = null)
@@ -67,6 +67,19 @@ public sealed class GitHubRest
         _http = http;
         _token = token.Trim();
         _delay = delay ?? ((span, ct) => Task.Delay(span, ct));
+    }
+
+    /// <summary>
+    /// Uses another token for every later request, on the same connection, so everything built on this client (review,
+    /// pipeline, writer) follows along. Returns true when it differs from the one in use.
+    /// </summary>
+    public bool UseToken(string token)
+    {
+        if (string.IsNullOrWhiteSpace(token)) throw new ArgumentException("A GitHub token is required.", nameof(token));
+        var next = token.Trim();
+        if (string.Equals(next, _token, StringComparison.Ordinal)) return false;
+        _token = next;
+        return true;
     }
 
     /// <summary>Backoff before the single retry of a 502/503.</summary>

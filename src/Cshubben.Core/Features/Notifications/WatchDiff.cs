@@ -49,6 +49,24 @@ public sealed record WatchedLinear(IReadOnlyList<WatchedIssue> Issues, IReadOnly
 /// </summary>
 public static class WatchDiff
 {
+    /// <summary>
+    /// The state to remember after a Drift check: what was read now, plus the last known state of every watched repo that
+    /// could not be read this time. Without it a repo that was green, then unreadable for one check, then red was "new to
+    /// the check" when it came back and its red main was never reported.
+    /// </summary>
+    public static IReadOnlyList<WatchedRepoState> KeepUnread(
+        IReadOnlyList<WatchedRepoState>? previous, IReadOnlyList<WatchedRepoState> current, IEnumerable<string> watchedRepos)
+    {
+        ArgumentNullException.ThrowIfNull(current);
+        ArgumentNullException.ThrowIfNull(watchedRepos);
+        if (previous is null || previous.Count == 0) return current;
+
+        var read = new HashSet<string>(current.Select(c => c.Repo), StringComparer.OrdinalIgnoreCase);
+        var watched = new HashSet<string>(watchedRepos, StringComparer.OrdinalIgnoreCase);
+        var kept = previous.Where(p => watched.Contains(p.Repo) && read.Add(p.Repo)).ToList();
+        return kept.Count == 0 ? current : current.Concat(kept).ToList();
+    }
+
     public static IReadOnlyList<NotificationEvent> Drift(IReadOnlyList<WatchedRepoState>? previous, IReadOnlyList<WatchedRepoState> current)
     {
         ArgumentNullException.ThrowIfNull(current);

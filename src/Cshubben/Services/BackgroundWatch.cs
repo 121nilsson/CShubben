@@ -9,16 +9,15 @@ using Cshubben.Ui.Assist;
 namespace Cshubben.Services;
 
 /// <summary>
-/// Looks at Drift (important repos only) and Linear in the background after each refresh, so a red main branch, a failed deployment,
-/// a newly assigned issue or an out-of-sync pull request can raise a toast even when those pages are closed.
+/// Looks at Drift (important repos only), the error logs and Linear in the background, so a red main branch, a failed deployment,
+/// an error spike, a newly assigned issue or an out-of-sync pull request can raise a toast even when those pages are closed.
+/// Called at every refresh attempt, also one that failed or was skipped: error logs and Linear are not GitHub, so they are
+/// still watched while GitHub is down, rate limited or rejects the token (<see cref="WatchSchedule"/>).
 /// Throttled, one check at a time per source, and it never throws. The first check after start is a baseline and shows nothing.
 /// The Linear result also fills the page cache, so the Linear page opens at once.
 /// </summary>
 static class BackgroundWatch
 {
-    public static readonly TimeSpan DriftEvery = TimeSpan.FromMinutes(5);
-    public static readonly TimeSpan LinearEvery = TimeSpan.FromMinutes(3);
-    public static readonly TimeSpan ErrorsEvery = TimeSpan.FromMinutes(5);
     private const int MaxDriftRepos = 8;
     private const int MaxTriagePerCheck = 2;
 
@@ -37,16 +36,24 @@ static class BackgroundWatch
     private static IReadOnlyList<WatchedRepoState>? _driftBefore;
     private static WatchedLinear? _linearBefore;
 
-    /// <summary>Call after every successful refresh. Returns at once; the checks run on the thread pool.</summary>
-    public static void Tick(HubSnapshot snapshot, AppSettings settings, bool demo, AppServices? services = null)
+    /// <summary>
+    /// Call at every refresh attempt. <paramref name="snapshot"/> is the latest one there is (null before the first load) and
+    /// <paramref name="gitHubReachable"/> is false when the refresh failed or is paused. Returns at once; the checks run on the thread pool.
+    /// </summary>
+    public static void Tick(HubSnapshot? snapshot, AppSettings settings, bool demo, AppServices? services = null, bool gitHubReachable = true)
     {
         try
         {
             if (demo || !settings.Notifications || !NotificationsHub.IsLive) return;
             var prefs = NotificationsHub.Effective(settings, NotificationsHub.Prefs);
             var now = DateTimeOffset.UtcNow;
+            var wants = new WatchWants(
+                prefs.MainRed || prefs.DeployFailed,
+                (prefs.ErrorSpike || prefs.NewError) && services is not null && settings.Errors.Enabled,
+                prefs.LinearAssigned || prefs.LinearOutOfSync);
+            var due = WatchSchedule.Due(now, new WatchLast(_driftAt, _errorsAt, _linearAt), wants, gitHubReachable, snapshot is not null);
 
-            if ((prefs.MainRed || prefs.DeployFailed) && now - _driftAt >= DriftEvery)
+            if (due.Drift)
             {
                 var repos = ImportantRepos(settings);
                 if (repos.Count > 0 && Interlocked.CompareExchange(ref _driftBusy, 1, 0) == 0)
@@ -56,7 +63,7 @@ static class BackgroundWatch
                 }
             }
 
-            if ((prefs.ErrorSpike || prefs.NewError) && services is not null && settings.Errors.Enabled && now - _errorsAt >= ErrorsEvery
+            if (due.Errors && services is not null
                 && ErrorsServices.SourceFor(services, settings.Errors) is { } errors
                 && Interlocked.CompareExchange(ref _errorsBusy, 1, 0) == 0)
             {
@@ -64,8 +71,7 @@ static class BackgroundWatch
                 _ = Task.Run(() => CheckErrorsAsync(errors.Source, errors.Key, settings, services, prefs.NewError));
             }
 
-            if ((prefs.LinearAssigned || prefs.LinearOutOfSync) && now - _linearAt >= LinearEvery
-                && Interlocked.CompareExchange(ref _linearBusy, 1, 0) == 0)
+            if (due.Linear && snapshot is not null && Interlocked.CompareExchange(ref _linearBusy, 1, 0) == 0)
             {
                 _linearAt = now;
                 _ = Task.Run(() => CheckLinearAsync(snapshot, settings));
@@ -92,7 +98,8 @@ static class BackgroundWatch
             if (data.IsDemo) return;
             using var timeout = new CancellationTokenSource(TimeSpan.FromSeconds(90));
             var activities = await data.GetDriftAsync(repos, timeout.Token).ConfigureAwait(false);
-            var state = WatchSources.FromDrift(DriftReport.Build(activities, DateTimeOffset.UtcNow));
+            // A repo that could not be read keeps its last known state, so main turning red while it was unreadable is still reported.
+            var state = WatchDiff.KeepUnread(_driftBefore, WatchSources.FromDrift(DriftReport.Build(activities, DateTimeOffset.UtcNow)), repos);
             WatchSignals.SetRepos(state);
             var events = WatchDiff.Drift(_driftBefore, state);
             _driftBefore = state;
