@@ -383,13 +383,15 @@ sealed class SettingsPage : Component<PageContext>
             FlexColumn(
                 Kit.PageHeader("Settings", "Connections, repositories and preferences"),
                 AppOptions.ReposFirst ? reposCard.Margin(0, 0, 0, 12) : null,
+                AppOptions.PeopleFirst ? peopleCard.Margin(0, 0, 0, 12) : null,
+                AppOptions.PeopleFirst ? AutoReviewCard.Build(settings).Margin(0, 0, 0, 12) : null,
                 githubCard.Margin(0, 0, 0, 12),
                 linearCard.Margin(0, 0, 0, 12),
                 Component<ErrorsSettingsCard, PageContext>(ctx).Margin(0, 0, 0, 12),
                 claudeCard.Margin(0, 0, 0, 12),
                 AppOptions.ReposFirst ? null : reposCard.Margin(0, 0, 0, 12),
-                peopleCard.Margin(0, 0, 0, 12),
-                AutoReviewCard.Build(settings).Margin(0, 0, 0, 12),
+                AppOptions.PeopleFirst ? null : peopleCard.Margin(0, 0, 0, 12),
+                AppOptions.PeopleFirst ? null : AutoReviewCard.Build(settings).Margin(0, 0, 0, 12),
                 Kit.SettingsCard("GitHub writes",
                     "Off by default: merging, reviewing, commenting and re-running jobs are only simulated (dry run) until you turn this on.",
                     ToggleSwitch(settings.AllowGitHubWrites, v => Save(settings with { AllowGitHubWrites = v }), "On", "Off", "Allow writes to GitHub"))

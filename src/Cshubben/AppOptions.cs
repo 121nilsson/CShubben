@@ -34,6 +34,9 @@ public static class AppOptions
     /// <summary>Set by <c>--repos</c>: the Settings page shows the repository list first (screenshots).</summary>
     public static bool ReposFirst { get; private set; }
 
+    /// <summary>Set by <c>--people</c>: the Settings page shows the People and Automatic reviews cards first (screenshots).</summary>
+    public static bool PeopleFirst { get; private set; }
+
     /// <summary>Set by <c>--palette [query]</c>: start with the command palette open (used for screenshots).</summary>
     public static string? PaletteQuery { get; private set; }
 
@@ -88,6 +91,9 @@ public static class AppOptions
                     break;
                 case "--repos":
                     ReposFirst = true;
+                    break;
+                case "--people":
+                    PeopleFirst = true;
                     break;
                 case "--palette":
                     PaletteQuery = next is not null && !next.StartsWith("--", StringComparison.Ordinal) ? next : "";
