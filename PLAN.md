@@ -62,6 +62,8 @@ Off by default (`AppSettings.AutoReview`); needs "Allow writes to GitHub" and Cl
   inline comments, what Claude did not see, and "*Automated review by Claude, asked for by @x. @you has not read it yet.*" If GitHub refuses the inline comments the same
   points go into the text. The run is the same as the button's (`Services/ClaudeReviewRun.cs`, shared with the review page): diff, pull request context, lookup tools,
   and the checked-out code when the repository has a local clone (falls back to the diff when the checkout fails). `ClaudeFeature.AutoReview` picks model and effort.
+  The prompt is written for the author (`FindingsAudience.Author`: each comment stands on its own), and only findings that survived the second look are posted:
+  when the second look fails, nothing is posted and the attempt counts as failed.
 - **Guards** (`AutoReviewPlanner`, pure and tested): one review per pull request and pass, a posted review answers every earlier request on that pull request, at most
   `MaxPerDay` (10) in 24 h, two attempts per request, not posted when the head moved or the feature was switched off while Claude was reading. Every request is written to
   `auto-reviews.json` (`AutoReviewStore`, newest 200) *before* work starts, so one request cannot give two reviews; a write that fails stops the review.
@@ -90,8 +92,21 @@ but not sent) and answers with one JSON object (`summary`, up to 12 `findings` w
 checks each finding against the diff: the quote must be on the line it names, on that side; a line number that is a little off is moved to the line that has the
 quote (the nearest when several do and one is clearly nearest); a quote that is nowhere in the file, a file that is not in the diff or a quote under 4 characters
 drops the finding, and the panel lists what was dropped and why. Each surviving finding has **Add as comment** (a draft in the pending review, editable, posted only
-on submit), **Go to line** and **Dismiss**. Uses `ClaudeFeature.Review` for model and effort. Like "Ask Claude" it also gets the PR context (`PrContext`: review threads, failing checks, linked issues, repository rules, commits; `Prompts.WithPrContext`) and the PR lookup tools (`PrTools` through `McpToolHost`, with `ToolStatus` under the panel saying whether they worked). What you do with a finding is kept (`FindingOutcomeStore`, `finding-outcomes.json`: used as a comment or dismissed, titles only) and up to 3 of each for the same repository go into the next review prompt as calibration; the panel shows the totals. Not verified with a real review: answer quality, cost,
-how often the quote check drops a good finding.
+on submit), **Go to line** and **Dismiss**. Uses `ClaudeFeature.Review` for model and effort. Like "Ask Claude" it also gets the PR context (`PrContext`: review threads, failing checks, linked issues, repository rules, commits; `Prompts.WithPrContext`) and the PR lookup tools (`PrTools` through `McpToolHost`, with `ToolStatus` under the panel saying whether they worked). What you do with a finding is kept (`FindingOutcomeStore`, `finding-outcomes.json`: used as a comment or dismissed, titles only) and up to 3 of each for the same repository go into the next review prompt as calibration; the panel shows the totals.
+**The prompt** (`FindingsPrompts`) is in sections: *input* (everything is data; the description is the author's claim, to check against the diff; description lines
+are prefixed with `| ` and cleaned of invisible characters, diff lines carry their marker, so nothing can end a section), *method* (state the premise, attack it,
+read removed lines as closely as added ones, look for what is missing), *findings* (only what the change introduces or worsens; one line each, an omission is
+anchored on the line that creates the need; the body is trigger, effect and fix; severity says how sure: bug = trigger and wrong result named from code that was
+read, risk = depends on something unseen, question, suggestion), one *example* and the *answer* shape. The task is repeated after the data (`Closing`). With tools or
+the checked-out code Claude is told to read before it claims (`Prompts.WithPrTools(forFindings: true)`, `CodeWorktree.ReviewPromptRules`), not to read as little as
+possible. Links that are not to GitHub are removed from summary, title and body when the answer is read (not from the quote).
+**The second look** (`FindingCheck.cs`): the quote check only proves that a finding points at a real line, not that it is true. So the findings that passed it go to a
+second run (`FindingCheckPrompts`: the diff and the numbered findings, not the description; own lookup budget, same checkout) that did not write them and is asked to
+show that each is wrong: `holds`, `refuted` or `unsure`. `FindingChecker.Apply` drops the refuted ones (the panel says which and why), and an unsettled `bug` becomes
+a `risk` that says what could not be confirmed. When the second look fails the findings are shown under a "Not checked" banner. It costs a second run, about as
+large as the first. Not built: a review guide per repository or organisation added to the prompt (the place for stack-specific checklists such as tenancy,
+EF tracking and consumer retries), separate reviewers per axis (security, spec against the linked issue), feedback from automatic reviews into the calibration.
+Not verified with a real review: answer quality, cost, how often the quote check drops a good finding, how often the second look drops a true one.
 **Writes off** (the default): the live adapter refuses a write others would see (submit, reply, resolve, edit, delete) with a plain "Nothing was sent" message
 instead of simulating it (`ReviewWrites`, `ReviewWritesOffException`, `IReviewData.RefusesWrites`); pending comments and the summary stay as drafts, the submit
 dialog is disabled with the reason, and a strip under the header links to Settings. Viewed marks stay local. The demo adapter still simulates in memory.

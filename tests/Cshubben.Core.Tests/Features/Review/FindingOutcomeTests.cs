@@ -87,6 +87,7 @@ public class FindingOutcomeTests
 
         Assert.StartsWith("system rules", result.SystemPrompt);
         Assert.Contains("review thread", result.SystemPrompt);
+        Assert.Contains("\"" + Prompts.BeginMarker + "\"", result.SystemPrompt);
         Assert.StartsWith("the task and the diff", result.UserPrompt);
         Assert.Contains(Prompts.BeginMarker, result.UserPrompt);
         Assert.Contains("src/Foo.cs", result.UserPrompt);
