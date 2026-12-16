@@ -25,6 +25,12 @@ sealed record FindingsState
 
     public string Meta { get; init; } = string.Empty;
 
+    /// <summary>What the second look at the findings did, or why it could not be made.</summary>
+    public string Check { get; init; } = string.Empty;
+
+    /// <summary>The second look failed: the findings are shown, but nobody has tried to show that they are wrong.</summary>
+    public bool Unchecked { get; init; }
+
     /// <summary>Says what Claude did not see (lock files, generated code, a cut diff).</summary>
     public string Note { get; init; } = string.Empty;
 

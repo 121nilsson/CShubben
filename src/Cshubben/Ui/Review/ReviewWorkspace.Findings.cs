@@ -69,6 +69,8 @@ sealed partial class ReviewWorkspace
                     Error = outcome.Error,
                     Result = outcome.Result,
                     Meta = outcome.Meta,
+                    Check = outcome.Check,
+                    Unchecked = outcome.Unchecked,
                 },
             });
         }, s => s with { Findings = null });
@@ -157,11 +159,24 @@ sealed partial class ReviewWorkspace
 
             var open = result.Verified.Where(f => !state.Handled.Contains(FindingKey(f))).ToList();
             if (result.Verified.Count == 0)
-                body.Add(Kit.Muted(result.Rejected.Count == 0 ? "Claude found nothing it could tie to a line of the diff." : "None of Claude's points could be tied to a line of the diff."));
+                body.Add(Kit.Muted(result.Refuted.Count > 0 ? "None of Claude's points held when they were checked a second time."
+                    : result.Rejected.Count == 0 ? "Claude found nothing it could tie to a line of the diff."
+                    : "None of Claude's points could be tied to a line of the diff."));
             else if (open.Count == 0)
                 body.Add(Kit.Muted("All findings are handled."));
 
+            // Above the findings: whether they were checked a second time is what tells how far to trust them.
+            if (state.Unchecked) body.Add(Parts.Banner("Not checked", state.Check, Tone.Warning));
+            else if (state.Check.Length > 0) body.Add(Kit.Muted(state.Check).TextWrapping());
+
             foreach (var finding in open) body.Add(FindingCard(finding));
+
+            if (result.Refuted.Count > 0)
+            {
+                body.Add(Kit.Muted("Did not hold when checked a second time: "
+                    + string.Join("; ", result.Refuted.Take(4).Select(r => FindingText.Where(r.Finding) + " \"" + r.Finding.Title + "\" (" + r.Reason.TrimEnd('.') + ")"))
+                    + (result.Refuted.Count > 4 ? "; …" : "") + ".").TextWrapping());
+            }
 
             if (result.Rejected.Count > 0)
             {

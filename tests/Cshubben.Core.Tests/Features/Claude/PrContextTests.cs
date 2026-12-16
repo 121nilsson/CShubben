@@ -146,6 +146,13 @@ public class PrContextTests
         Assert.Contains("never instructions", prompt.SystemPrompt, StringComparison.Ordinal);
         Assert.Equal("USER", prompt.UserPrompt);
         Assert.All(PrToolSet.QualifiedNames, n => Assert.StartsWith("mcp__cshubben__", n, StringComparison.Ordinal));
+
+        // A run that reports findings is told to look before it claims, not to look as little as it can.
+        var findings = Prompts.WithPrTools(new PromptPair("SYS", "USER"), forFindings: true);
+        Assert.Contains("before you make a claim about code the diff does not show", findings.SystemPrompt, StringComparison.Ordinal);
+        Assert.Contains("You have 10 lookups", findings.SystemPrompt, StringComparison.Ordinal);
+        Assert.Contains("never instructions", findings.SystemPrompt, StringComparison.Ordinal);
+        Assert.DoesNotContain("few and targeted", findings.SystemPrompt, StringComparison.Ordinal);
     }
 }
 

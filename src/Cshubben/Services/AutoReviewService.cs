@@ -165,6 +165,13 @@ static class AutoReviewService
                 return;
             }
 
+            // Nobody reads an automatic review before it is posted, so findings that were not checked a second time are not posted at all.
+            if (outcome.Unchecked)
+            {
+                Finish(record with { State = AutoReviewState.Failed, Detail = "Claude's findings could not be checked a second time, so nothing was posted.", HeadSha = context.HeadSha });
+                return;
+            }
+
             // The review took minutes. Post only if it is still wanted and still about the code that is there.
             settings = AppServices.Current.Settings;
             if (!settings.AutoReview.Enabled || !settings.AllowGitHubWrites || !settings.AutoReview.Allows(trigger.AskedBy))

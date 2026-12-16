@@ -1,5 +1,6 @@
 using Cshubben.Core.Features.Claude;
 using Cshubben.Core.Model;
+using Cshubben.Core.Shared;
 
 namespace Cshubben.Ui.Assist;
 

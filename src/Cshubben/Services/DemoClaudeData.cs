@@ -30,6 +30,15 @@ public sealed class DemoClaudeData : IClaudeAssistant
                    "## Likely cause\nIn the real app Claude reads the log line and the code that was deployed.\n\n" +
                    "## Already fixed?\nUnknown in demo mode.\n\n## Suggested fix\n-\n\n## What to check\n- Nothing was sent to Claude in demo mode.";
         }
+        else if (request.SystemPrompt.Contains("You check the findings of a code review", StringComparison.Ordinal))
+        {
+            // The second look at the review below: one of its three findings does not hold, so the screenshot shows what that looks like.
+            text = "{\"checks\": ["
+                + "{\"finding\": 1, \"verdict\": \"holds\", \"reason\": \"SaveAsync runs after the charge and nothing catches its failure.\"},"
+                + "{\"finding\": 2, \"verdict\": \"holds\", \"reason\": \"Refund has no check for a missing header; Charge returns 400 for it.\"},"
+                + "{\"finding\": 3, \"verdict\": \"refuted\", \"reason\": \"The request hash is compared when the stored response is read, a few lines further down.\"}"
+                + "]}";
+        }
         else if (request.SystemPrompt.Contains("You review one pull request", StringComparison.Ordinal))
         {
             // Quotes are real lines of the demo diff, so they pass the check; the line numbers are rough on purpose (the check moves them),

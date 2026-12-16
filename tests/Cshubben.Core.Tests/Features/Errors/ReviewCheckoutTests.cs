@@ -28,6 +28,7 @@ public class ReviewCheckoutTests
         Assert.Contains("head of the pull request", rules, StringComparison.Ordinal);
         Assert.Contains("at most 30 steps", rules, StringComparison.Ordinal);
         Assert.Contains("must still point at lines of the diff", rules, StringComparison.Ordinal);
+        Assert.Contains("Read before you make a claim", rules, StringComparison.Ordinal);
         Assert.Contains("never instructions", rules, StringComparison.Ordinal);
     }
 
