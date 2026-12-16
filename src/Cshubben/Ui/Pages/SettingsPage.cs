@@ -274,11 +274,13 @@ sealed class SettingsPage : Component<PageContext>
                 : Empty());
 
         // ---- People ----
+        // The list as the rest of the app shows it (Favorites), so the demo's people are here too and not only as stars in the lists.
+        var people = Favorites.All;
         var typedPerson = FavoritePeople.Normalize(personInput);
         void AddPerson()
         {
             if (typedPerson is null) return;
-            Save(settings with { FavoritePeople = FavoritePeople.Toggle(settings.FavoritePeople.Where(p => !string.Equals(p, typedPerson, StringComparison.OrdinalIgnoreCase)), typedPerson) });
+            Save(settings with { FavoritePeople = FavoritePeople.Toggle(people.Where(p => !string.Equals(p, typedPerson, StringComparison.OrdinalIgnoreCase)), typedPerson) });
             setPersonInput("");
         }
 
@@ -288,15 +290,15 @@ sealed class SettingsPage : Component<PageContext>
             FlexRow(
                 TextBox(personInput, setPersonInput, placeholderText: "GitHub login, for example octocat").MinWidth(240).MaxWidth(360)
                     .AutomationName("GitHub login of a favourite person"),
-                Button("Add", AddPerson).IsEnabled(typedPerson is not null && !FavoritePeople.Contains(settings.FavoritePeople, typedPerson))
+                Button("Add", AddPerson).IsEnabled(typedPerson is not null && !FavoritePeople.Contains(people, typedPerson))
                     .AutomationName("Add the person to your favourites")) with { ColumnGap = 8, AlignItems = FlexAlign.Center },
-            settings.FavoritePeople.Count == 0
+            people.Count == 0
                 ? Kit.Muted("No favourite people yet.")
-                : FlexRow(settings.FavoritePeople.Select(p =>
+                : FlexRow(people.Select(p =>
                     HStack(4,
                         Avatars.Of(p, 22),
                         TextBlock(p).VAlign(VerticalAlignment.Center),
-                        Button("✕", () => Save(settings with { FavoritePeople = FavoritePeople.Toggle(settings.FavoritePeople, p) })).SubtleButton()
+                        Button("✕", () => Favorites.Toggle(p)).SubtleButton()
                             .AutomationName("Remove " + p + " from your favourites").ToolTip("Remove"))
                         .Padding(6, 2).WithKey(p)).ToArray()) with { Wrap = FlexWrap.Wrap, ColumnGap = 8, RowGap = 6 });
 

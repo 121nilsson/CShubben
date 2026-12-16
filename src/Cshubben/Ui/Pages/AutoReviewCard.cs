@@ -33,24 +33,25 @@ static class AutoReviewCard
             ? (Element)Kit.Muted("Add a favourite person under People first: only favourites can be marked.")
             : FlexRow(favorites.Select(p =>
                 CheckBox((bool?)auto.Allows(p), _ => Favorites.ToggleAutoReview(p), p)
+                    .MinWidth(0)
                     .AutomationName("Let " + p + " ask for automatic reviews")
                     .WithKey(p)).ToArray()) with { Wrap = FlexWrap.Wrap, ColumnGap = 16, RowGap = 4 };
 
+        // The rows are buttons with their own padding: pulled out so their text lines up with the label above.
         var list = recent.Count == 0
             ? (Element)Kit.Muted("None yet.")
-            : VStack(0, recent.Select(r => Row(r, now)).ToArray());
+            : VStack(0, recent.Select(r => Row(r, now)).ToArray()).Margin(-12, 0, -12, 0);
 
         return Kit.SettingsCard("Automatic reviews",
-            "When a marked favourite asks for your review, by requesting it from you personally or in a comment that mentions you and asks "
-            + "(\"@you review, please\", \"kan du granska?\"), Claude reviews the pull request and the app posts the result in your name: one comment "
-            + "review with inline comments. It never approves or requests changes, and every review says that it is automatic and that you have not read it.",
+            "When a marked favourite requests your review, or asks for it in a comment that mentions you (\"@you review, please\"), Claude reviews "
+            + "the pull request and the app posts the result in your name. It only comments, never approves or requests changes, and every review "
+            + "says that it is automatic and that you have not read it.",
             ToggleSwitch(auto.Enabled, v => Favorites.SaveAutoReview(auto.WithEnabled(v, DateTimeOffset.UtcNow)), "On", "Off", "Review automatically when a marked favourite asks"),
             blocked is null ? Empty() : Parts.Banner("Nothing will be posted", blocked, Tone.Warning),
             VStack(6, Parts.Label("Who may ask"), who),
-            Kit.Muted("Only what is asked after you switch this on, and after you mark the person, is answered. At most "
-                + auto.MaxPerDay.ToString(CultureInfo.InvariantCulture) + " reviews a day, one at a time, and only while the app is running. "
-                + "A posted review takes you off the pull request's requested reviewers on GitHub, so it leaves your review queue: "
-                + "the list below and the Notifications page are the way back to it.").TextWrapping(),
+            Kit.Muted("Answers only what is asked after you switch this on and mark the person. At most "
+                + auto.MaxPerDay.ToString(CultureInfo.InvariantCulture) + " reviews a day, and only while the app is running. "
+                + "A posted review takes the pull request off your review queue: find it again below or under Notifications.").TextWrapping(),
             VStack(6, Parts.Label("Recent automatic reviews"), list));
     }
 
