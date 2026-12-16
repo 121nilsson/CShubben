@@ -63,7 +63,9 @@ static class ClaudeReviewRun
             : "Claude did not see " + (prompt.FilesSkipped.Count == 1 ? "1 file" : prompt.FilesSkipped.Count + " files")
               + " (lock files, generated code, binaries or too large)" + (prompt.Truncated ? " and some of the diff was cut" : "") + ".";
 
-    public static async Task<ClaudeReviewOutcome> RunAsync(ClaudeReviewInput input, FindingsPrompt prompt, CancellationToken cancellationToken)
+    /// <param name="secondLookStarted">Called, on whatever thread the run is on, when the review is done and the second look starts.</param>
+    public static async Task<ClaudeReviewOutcome> RunAsync(
+        ClaudeReviewInput input, FindingsPrompt prompt, CancellationToken cancellationToken, Action? secondLookStarted = null)
     {
         var note = NoteFor(prompt);
         string basis = "";
@@ -136,6 +138,7 @@ static class ClaudeReviewRun
             // The second look: a run that did not write the findings tries to show that each one is wrong.
             var checking = FindingCheckPrompts.Build(result.Verified, input.Files, input.Audience);
             var checkPair = new PromptPair(checking.SystemPrompt, checking.UserPrompt + "\n" + FindingCheckPrompts.Closing);
+            secondLookStarted?.Invoke();
             var (second, _) = await AskAsync(claude, input, checkPair, CheckTimeout, session, checkout, cancellationToken);
             if (second.Success && FindingCheckParser.TryParse(second.Text) is { } checks)
             {

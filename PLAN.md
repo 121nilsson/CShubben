@@ -71,6 +71,10 @@ Off by default (`AppSettings.AutoReview`); needs "Allow writes to GitHub" and Cl
 - **Telling the user**: a toast and a Notifications row (`NotificationKind.AutoReview`: "Claude reviewed: acme/api #418", "3 comments for @priya"; a failure only
   after the second attempt), and "Recent automatic reviews" in the Settings card. A posted review removes the user from the requested reviewers on GitHub, so the
   pull request leaves the review queue: those lists are the way back.
+- **While it runs** (`AutoReviewProgress`, `AutoReviewService.Running` / `Changed`; in memory only): a ring and "Reviewing acme/api #418" above the refresh row in
+  the sidebar (only the ring on the icon rail; the tooltip says who asked, the step and the minutes; a click opens the pull request on GitHub), the same review as
+  the top row of "Recent automatic reviews" with its step (Reading the pull request, Claude is reviewing, Checking the findings, Posting the review), and a line
+  in the inspector of that pull request. A started review that is no longer running reads "Did not finish". The demo shows one running review.
 Not built: mentions in the description or in inline review comments, a custom word list, choosing the daily limit in the UI (it is in settings.json), a way to
 clear the list. Not verified with a real account: the mention search (`mentions:` with a time, `actor` on the request event), the posted review, cost per review,
 and how a prompt injection in a stranger's diff (a favourite can ask on anyone's pull request) shows in the posted summary.

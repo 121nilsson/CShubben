@@ -1,3 +1,4 @@
+using Cshubben.Core.Features.AutoReview;
 using Cshubben.Core.Features.Notes;
 using Cshubben.Core.Features.Cache;
 using Cshubben.Core.Features.Settings;
@@ -54,6 +55,15 @@ sealed class AppRoot : Component
         }, Array.Empty<object>());
 
         UseEffect(() => PagePrefetch.RecordVisit(page), page);
+
+        // The automatic review that is running, if any: the sidebar, the settings card and the inspector show it.
+        var (reviewing, setReviewing) = UseState(AutoReviewService.Running, true);
+        UseEffect(() =>
+        {
+            Action onChanged = () => setReviewing(AutoReviewService.Running);
+            AutoReviewService.Changed += onChanged;
+            return () => AutoReviewService.Changed -= onChanged;
+        }, Array.Empty<object>());
 
         var inFlight = UseRef(false);
         // Pane state. The wanted value is read through a ref so callbacks from an earlier render (WinUI reports our own writes back
@@ -312,7 +322,9 @@ sealed class AppRoot : Component
                 if (paneReady.Current && open != paneDesired.Current)
                     SaveSettings(services.Settings with { SidebarCollapsed = !open });
             })
-            .PaneFooter(RefreshFooter(compact, snapshot, now, refreshing, services.IsDemo, Refresh))
+            .PaneFooter(reviewing is null
+                ? RefreshFooter(compact, snapshot, now, refreshing, services.IsDemo, Refresh)
+                : VStack(0, ReviewingFooter(compact, reviewing), RefreshFooter(compact, snapshot, now, refreshing, services.IsDemo, Refresh)))
             .ItemInvoked(Navigate)
             .Set(nav => ApplyBadges(nav))
             .Set(nav => HookPane(nav));
@@ -423,6 +435,33 @@ sealed class AppRoot : Component
             rows: [GridSize.Auto],
             Kit.Muted(text).TextTrimming(TextTrimming.CharacterEllipsis).VAlign(VerticalAlignment.Center).Grid(column: 0),
             button.Grid(column: 1)).Margin(12, 4, 4, 4);
+    }
+
+    /// <summary>
+    /// The automatic review that is running, above the refresh row: a ring and "Reviewing acme/api #418" (only the ring on the icon
+    /// rail). The tooltip says who asked, the step and how long it has run; a click opens the pull request on GitHub.
+    /// </summary>
+    private static Element ReviewingFooter(bool compact, AutoReviewProgress reviewing)
+    {
+        var sentence = AutoReviewText.RunningSentence(reviewing, DateTimeOffset.UtcNow);
+        var ring = ProgressRing().IsActive().Width(16).Height(16).VAlign(VerticalAlignment.Center);
+        Element content = compact
+            ? ring
+            : Grid(
+                columns: [GridSize.Auto, GridSize.Star()],
+                rows: [GridSize.Auto],
+                ring.Grid(column: 0),
+                Kit.Muted(AutoReviewText.RunningShort(reviewing)).TextTrimming(TextTrimming.CharacterEllipsis)
+                    .VAlign(VerticalAlignment.Center).Margin(8, 0, 0, 0).Grid(column: 1));
+
+        var button = Button(content, () => { if (reviewing.Url.Length > 0) Shell.OpenUrl(reviewing.Url); })
+            .SubtleButton()
+            .ToolTip(sentence + " Click to open the pull request on GitHub.")
+            .AutomationName(sentence + " Open the pull request on GitHub.");
+
+        return compact
+            ? button.HAlign(HorizontalAlignment.Center).Margin(0, 4, 0, 0)
+            : button.HAlign(HorizontalAlignment.Stretch).HorizontalContentAlignment(HorizontalAlignment.Stretch).Margin(4, 4, 4, 0);
     }
 
     private static DateTimeOffset MinuteOf(DateTimeOffset t) =>
