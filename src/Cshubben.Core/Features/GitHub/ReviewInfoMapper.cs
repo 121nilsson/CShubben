@@ -19,16 +19,34 @@ public static class ReviewInfoMapper
         if (id.Length == 0) return null;
 
         var direct = false;
+        var pending = false;
         var teams = new List<string>();
         foreach (var r in J.Items(node, "reviewRequests", "nodes"))
         {
-            if (IsViewer(J.StrOrNull(r, "requestedReviewer", "login"), viewer)) direct = true;
+            if (IsViewer(J.StrOrNull(r, "requestedReviewer", "login"), viewer)) direct = pending = true;
             var team = J.StrOrNull(r, "requestedReviewer", "name");
             if (!string.IsNullOrWhiteSpace(team) && !teams.Contains(team, StringComparer.OrdinalIgnoreCase)) teams.Add(team);
         }
+
+        // The newest request event for the viewer says when the pending request was made and by whom.
+        DateTimeOffset? requestedAt = null;
+        string? requestedBy = null;
         foreach (var ev in J.Items(node, "timelineItems", "nodes"))
         {
-            if (IsViewer(J.StrOrNull(ev, "requestedReviewer", "login"), viewer)) direct = true;
+            if (!IsViewer(J.StrOrNull(ev, "requestedReviewer", "login"), viewer)) continue;
+            direct = true;
+            var at = J.Time(ev, "createdAt");
+            if (at is not null && (requestedAt is null || at.Value >= requestedAt.Value))
+            {
+                requestedAt = at;
+                requestedBy = J.StrOrNull(ev, "actor", "login");
+            }
+        }
+
+        if (!pending)
+        {
+            requestedAt = null;
+            requestedBy = null;
         }
 
         var found = false;
@@ -64,7 +82,7 @@ public static class ReviewInfoMapper
             if (t is not null) lastCommit = t.Value;
         }
 
-        return new ReviewInfo(id, direct, found ? bestAt : null, lastCommit, decision, teams);
+        return new ReviewInfo(id, direct, found ? bestAt : null, lastCommit, decision, teams, requestedAt, requestedBy);
     }
 
     /// <summary>Maps every node of a data.nodes answer, keyed by PR id.</summary>

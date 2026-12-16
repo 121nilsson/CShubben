@@ -58,6 +58,7 @@ sealed class NotificationsSettingsCard : Component
             Check("Someone opens a pull request in an important repo (set under Repositories)", prefs.NewInImportantRepo, (p, v) => p with { NewInImportantRepo = v }),
             Check("New comments on my pull requests", prefs.Comment, (p, v) => p with { Comment = v }),
             Check("I am @mentioned", prefs.Mention, (p, v) => p with { Mention = v }),
+            Check("Claude posted an automatic review in my name, or could not (Automatic reviews must be on)", prefs.AutoReview, (p, v) => p with { AutoReview = v }),
             Check("My pull request was merged", prefs.Merged, (p, v) => p with { Merged = v }),
             Check("Quiet hours (held back, then shown when they end)", prefs.QuietHoursEnabled, (p, v) => p with { QuietHoursEnabled = v }),
             prefs.QuietHoursEnabled ? QuietRow() : Empty(),

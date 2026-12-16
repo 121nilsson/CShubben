@@ -107,16 +107,30 @@ static class Inspector
             Border(Empty()).Height(6).Background(Theme.SystemCritical).Grid(column: 1));
 
         var facts = Card(VStack(10,
-            HStack(12,
+            // Wraps: next to an IDE the pane is too narrow for the author, both toggles and three facts on one line.
+            FlexRow(
                 HStack(8, Avatars.Of(pr.Author, 28), VStack(0, Kit.Muted("Author"), BodyStrong(pr.Author)),
                     Button(Favorites.IsFavorite(pr.Author) ? "★" : "☆", () => Favorites.Toggle(pr.Author)).SubtleButton().VAlign(VerticalAlignment.Center)
                         .ToolTip(Favorites.IsFavorite(pr.Author) ? "Remove " + pr.Author + " from your favourite people" : "Add " + pr.Author + " to your favourite people")
-                        .AutomationName(Favorites.IsFavorite(pr.Author) ? "Remove from favourite people" : "Add to favourite people")),
-                VStack(0, Kit.Muted("Opened"), BodyStrong(Age.Format(pr.CreatedAt, now) + " ago")),
-                VStack(0, Kit.Muted("Updated"), BodyStrong(Age.Format(pr.UpdatedAt, now) + " ago")),
-                VStack(0, Kit.Muted("Comments"), BodyStrong(pr.Comments.ToString()))),
+                        .AutomationName(Favorites.IsFavorite(pr.Author) ? "Remove from favourite people" : "Add to favourite people"),
+                    // Only a favourite can be marked for automatic reviews (Settings, Automatic reviews).
+                    Favorites.IsFavorite(pr.Author)
+                        ? Button(Favorites.IsAutoReview(pr.Author) ? "✦ Auto-review" : "✧ Auto-review", () => Favorites.ToggleAutoReview(pr.Author)).SubtleButton().VAlign(VerticalAlignment.Center)
+                            .Foreground(Favorites.IsAutoReview(pr.Author) ? Kit.Fg(Tone.Accent) : Theme.SecondaryText)
+                            .ToolTip((Favorites.IsAutoReview(pr.Author)
+                                    ? "Claude reviews automatically when " + pr.Author + " asks for your review. Press to stop."
+                                    : "Let " + pr.Author + " get an automatic Claude review when they ask for your review.")
+                                + (Favorites.AutoReview.Enabled ? "" : " Automatic reviews are switched off in Settings."))
+                            .AutomationName(Favorites.IsAutoReview(pr.Author) ? "Stop automatic reviews for " + pr.Author : "Allow automatic reviews for " + pr.Author)
+                        : null),
+                // One unit, so the two dates move to the next line together.
+                HStack(12,
+                    VStack(0, Kit.Muted("Opened"), BodyStrong(Age.Format(pr.CreatedAt, now) + " ago")),
+                    VStack(0, Kit.Muted("Updated"), BodyStrong(Age.Format(pr.UpdatedAt, now) + " ago"))))
+                with { Wrap = FlexWrap.Wrap, ColumnGap = 12, RowGap = 8 },
             changes,
-            Kit.Muted($"+{pr.Additions}  −{pr.Deletions}  ·  {pr.ChangedFiles} files  ·  size {pr.SizeLabel}")));
+            Kit.Muted($"+{pr.Additions}  −{pr.Deletions}  ·  {pr.ChangedFiles} files  ·  size {pr.SizeLabel}  ·  "
+                + (pr.Comments == 1 ? "1 comment" : pr.Comments + " comments")).TextWrapping()));
 
         var description = Card(VStack(6, BodyStrong("Description"), Kit.Md(MarkdownTidy.Tidy(pr.Description))));
         var linear = Component<LinearPrCard, PullRequest>(pr).WithKey("linear-" + pr.Id);

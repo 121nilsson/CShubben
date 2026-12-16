@@ -89,17 +89,24 @@ public sealed record AppSettings
     /// <summary>The Errors module (error spikes from Grafana logs, tied to deploys). Off by default.</summary>
     public ErrorsSettings Errors { get; init; } = new();
 
+    /// <summary>Automatic Claude reviews for marked favourites. Off by default.</summary>
+    public AutoReviewSettings AutoReview { get; init; } = new();
+
     public const int DefaultRefreshSeconds = 60;
 
     public static readonly IReadOnlyList<int> RefreshChoices = new[] { 30, 60, 120, 300 };
 
     /// <summary>Fixes anything out of range or null after loading, so the rest of the app can trust the values.</summary>
-    public AppSettings Sanitized() => this with
+    public AppSettings Sanitized() => SanitizedWith(Features.Settings.FavoritePeople.Clean(FavoritePeople));
+
+    private AppSettings SanitizedWith(IReadOnlyList<string> favorites) => this with
     {
         FollowedRepos = RepoList.Clean(FollowedRepos),
         ImportantRepos = RepoList.Clean(ImportantRepos),
         MutedRepos = RepoList.Clean(MutedRepos),
-        FavoritePeople = Features.Settings.FavoritePeople.Clean(FavoritePeople),
+        FavoritePeople = favorites,
+        // Only a favourite can be marked, so removing a favourite removes the mark.
+        AutoReview = (AutoReview ?? new AutoReviewSettings()).Sanitized(favorites),
         MutedOrgs = RepoList.Clean(MutedOrgs),
         ClaudeProfiles = (ClaudeProfiles ?? new Dictionary<string, ClaudeProfile>())
             .Where(kv => !string.IsNullOrWhiteSpace(kv.Key) && kv.Value is not null)

@@ -23,6 +23,7 @@ public static class NotificationText
             NotificationKind.ReReviewRequested => "Re-review requested: " + what,
             NotificationKind.ReviewRequested => "Review requested: " + what,
             NotificationKind.Mention => "You were mentioned: " + what,
+            NotificationKind.AutoReview => "Claude reviewed: " + what,
             NotificationKind.ReadyToMerge => "Ready to merge: " + what,
             NotificationKind.Approved => "Approved: " + what,
             NotificationKind.NewInImportantRepo => "New pull request: " + what,
@@ -41,6 +42,7 @@ public static class NotificationText
                 detail.Length > 0 ? detail + " - " + e.Title : e.Title,
             NotificationKind.Mention => detail.Length > 0 ? detail + " mentioned you - " + e.Title : e.Title,
             NotificationKind.LinearAssigned => e.Title,
+            NotificationKind.AutoReview => detail.Length > 0 ? detail + " - " + e.Title : e.Title,
             NotificationKind.Comment or NotificationKind.NewInImportantRepo => detail.Length > 0 ? detail + " - " + e.Title : e.Title,
             _ => e.Title,
         };

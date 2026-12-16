@@ -29,6 +29,9 @@ public enum ClaudeFeature
 
     /// <summary>The short first look at a spiking application that is made without anyone asking.</summary>
     ErrorTriage,
+
+    /// <summary>A review that is made and posted when a marked favourite asks for one.</summary>
+    AutoReview,
 }
 
 public static class ClaudeFeatures
@@ -44,6 +47,7 @@ public static class ClaudeFeatures
         ClaudeFeature.Activity => "Activity summaries (day, week, year)",
         ClaudeFeature.ErrorAnalysis => "Error analysis on Errors",
         ClaudeFeature.ErrorTriage => "Automatic first look at error spikes",
+        ClaudeFeature.AutoReview => "Automatic reviews for marked people",
         _ => "Drafted replies and Linear issues",
     };
 

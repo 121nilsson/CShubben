@@ -23,6 +23,9 @@ public enum NotificationKind
     ReReviewRequested,
     ReviewRequested,
     Mention,
+
+    /// <summary>Claude reviewed a pull request for a marked favourite and the review was posted (or could not be).</summary>
+    AutoReview,
     ReadyToMerge,
 
     /// <summary>A pull request and its Linear issue disagree (merged but issue open, or issue done but PR open).</summary>
@@ -112,6 +115,9 @@ public sealed record NotificationPrefs
 
     public bool Mention { get; init; } = true;
 
+    /// <summary>An automatic review was posted in my name, or could not be.</summary>
+    public bool AutoReview { get; init; } = true;
+
     /// <summary>My pull request was approved (but is not ready to merge yet; that has its own message).</summary>
     public bool Approved { get; init; } = true;
 
@@ -169,6 +175,7 @@ public sealed record NotificationPrefs
         NotificationKind.ReReviewRequested => ReReviewRequested,
         NotificationKind.ReviewRequested => ReviewRequested,
         NotificationKind.Mention => Mention,
+        NotificationKind.AutoReview => AutoReview,
         NotificationKind.ReadyToMerge => ReadyToMerge,
         NotificationKind.Approved => Approved,
         NotificationKind.NewInImportantRepo => NewInImportantRepo,

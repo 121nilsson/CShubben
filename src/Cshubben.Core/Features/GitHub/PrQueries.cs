@@ -79,7 +79,7 @@ public static class PrQueries
               id
               reviewRequests(first: 20) { nodes { requestedReviewer { __typename ... on User { login } ... on Team { name } } } }
               timelineItems(last: 30, itemTypes: [REVIEW_REQUESTED_EVENT]) {
-                nodes { ... on ReviewRequestedEvent { createdAt requestedReviewer { __typename ... on User { login } ... on Team { name } } } }
+                nodes { ... on ReviewRequestedEvent { createdAt actor { login } requestedReviewer { __typename ... on User { login } ... on Team { name } } } }
               }
               latestReviews(first: 30) { nodes { author { login } state submittedAt } }
               commits(last: 1) { nodes { commit { committedDate } } }

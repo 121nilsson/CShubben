@@ -49,13 +49,17 @@ public sealed record PullRequest(
 /// <param name="LastCommitAt">Time of the newest commit.</param>
 /// <param name="MyDecision">The viewer's latest review decision, if any.</param>
 /// <param name="RequestedTeams">Teams with a pending review request on the PR (names as GitHub shows them); null when unknown.</param>
+/// <param name="RequestedAt">When the viewer's personal request that is still pending was made; null when there is none or the time is unknown.</param>
+/// <param name="RequestedBy">Who made that request (login); null when unknown.</param>
 public sealed record ReviewInfo(
     string PrId,
     bool RequestedDirectly,
     DateTimeOffset? MyReviewAt,
     DateTimeOffset LastCommitAt,
     ReviewDecision MyDecision,
-    IReadOnlyList<string>? RequestedTeams = null);
+    IReadOnlyList<string>? RequestedTeams = null,
+    DateTimeOffset? RequestedAt = null,
+    string? RequestedBy = null);
 
 /// <summary>Where a review-queue PR stands from the viewer's point of view.</summary>
 public enum ReviewQueueState

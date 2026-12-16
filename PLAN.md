@@ -14,9 +14,10 @@ Nothing here has been proven against a real account unless it says so: see "Not 
 5. **Modern and native.** Win11 look via theme tokens (light/dark/contrast), real controls, keyboard friendly.
 6. **UI-agnostic core, tested.** Logic lives in `Cshubben.Core`; UI is thin. CI is the compiler, test runner and camera.
 7. **Claude is an assistant, the human decides.** Claude runs with built-in tools off, sees only what it is given (redacted), and nothing is posted without the user pressing a button.
+   The one exception is **Automatic reviews** (below): off by default, switched on per person, comment-only and labelled as automatic.
 
 ## Architecture (as built)
-- `src/Cshubben.Core` (net11.0, no UI): `Features/<Name>/` vertical slices: Cache, Claude, CommandPalette, Diagnostics, Digest, Errors, Feed, GitHub,
+- `src/Cshubben.Core` (net11.0, no UI): `Features/<Name>/` vertical slices: AutoReview, Cache, Claude, CommandPalette, Diagnostics, Digest, Errors, Feed, GitHub,
   Linear, Notes, Notifications, Pipeline, Review, Settings, Stats, Updates. Plus `Model` (records), `Logic` (NextAction, Overview, ReviewQueue, Age),
   `Data` (`IHubData`, `DemoData`), `Composition` (Claude settings, watch sources), `Shared` (small kernel).
 - `src/Cshubben` (net11.0-windows, Reactor): `AppRoot` shell, `Ui/` (Pages, Inspector, Review, Claude, Pipeline, CommandPalette, Kit),
@@ -45,6 +46,32 @@ Drift, spike and Linear items come from what `BackgroundWatch` last saw (`WatchS
 shown at the next refresh); the demo shows a sample. Pure ranking, covered by tests. **Later** on a row hides it until tomorrow 08:00 local (`QueueSnoozeStore`, `queue-snoozes.json`; it comes back by itself or from "Show" under the list; memory only in the demo). The Claude briefing gets the non-PR items (main red, failed deploy, spike, Linear) as an "Outside pull requests" section (`NeedsYouBriefing`), so a spike can lead the briefing. The sidebar badge on Overview is the number of rows in this queue (snoozed ones left out), red when something in it is broken for others (`PageRegistry.OverviewBadge`). Not built: snoozing for a chosen time.
 
 ### Favourite people (`Features/Settings/FavoritePeople.cs`, `Services/Favorites.cs`, `Ui/Avatars.cs`)`AppSettings.FavoritePeople` holds GitHub logins (validated, case-insensitive, sorted, at most 60). Their avatar gets a thick accent ring everywhere an avatar is shown (review queue, My PRs, feed, inspector) and a ★ before their name in the PR rows. Add them in Settings, People (a login or a github.com address), or press the star next to the author in the inspector. The demo favours two reviewers so the screenshots show it. Not built: sorting favourites first, a notification only for favourites, a favourites filter.
+### Automatic reviews (`Features/AutoReview`, `Composition/AutoReviewPlanner.cs`, `Services/AutoReviewService.cs`, `Ui/Pages/AutoReviewCard.cs`)
+A favourite who is also **marked** (Settings, Automatic reviews, or ✦ next to the author in the inspector) can get a Claude review without the user pressing anything.
+Off by default (`AppSettings.AutoReview`); needs "Allow writes to GitHub" and Claude Code, and runs only while the app runs (once per refresh, one review at a time).
+- **Who asked counts, not whose code it is**: the actor of the review request, or the author of the comment. Never the user's own pull request, a draft or a bot.
+- **Trigger 1, review request**: a pending *personal* request in the review queue (`ReviewInfo.RequestedAt` / `RequestedBy`, from the newest `ReviewRequestedEvent`
+  for the viewer; a team request does not count). A new request after new commits is a new trigger.
+- **Trigger 2, comment**: a conversation comment that mentions the user and has a sentence that uses a word for reviewing, in English or Swedish, as a request
+  (`ReviewAsk`: review, PTAL, feedback, take a look, granska, titta, kolla … with a question mark or "please", "can you", "kan du", "gärna", or the word nearly alone;
+  not "no need to review", not "thanks for the review" or "your review comments"; quotes, code and HTML comments do not count). Found with its own search
+  (`MentionSearch`: `is:pr is:open mentions:<login> updated:>=<since>` with the last 20 comments, at most every 2 min, 7 days back), because the feed keeps only the
+  first line of a comment and only covers repositories that already have a listed pull request.
+- **Nothing old**: only what was asked after the feature was switched on (`Since`) and after the person was marked (`AutoReviewPerson.Since`).
+- **What is posted**: one review with verdict Comment (never Approve or Request changes): Claude's summary, the findings `FindingVerifier` could tie to a line as
+  inline comments, what Claude did not see, and "*Automated review by Claude, asked for by @x. @you has not read it yet.*" If GitHub refuses the inline comments the same
+  points go into the text. The run is the same as the button's (`Services/ClaudeReviewRun.cs`, shared with the review page): diff, pull request context, lookup tools,
+  and the checked-out code when the repository has a local clone (falls back to the diff when the checkout fails). `ClaudeFeature.AutoReview` picks model and effort.
+- **Guards** (`AutoReviewPlanner`, pure and tested): one review per pull request and pass, a posted review answers every earlier request on that pull request, at most
+  `MaxPerDay` (10) in 24 h, two attempts per request, not posted when the head moved or the feature was switched off while Claude was reading. Every request is written to
+  `auto-reviews.json` (`AutoReviewStore`, newest 200) *before* work starts, so one request cannot give two reviews; a write that fails stops the review.
+- **Telling the user**: a toast and a Notifications row (`NotificationKind.AutoReview`: "Claude reviewed: acme/api #418", "3 comments for @priya"; a failure only
+  after the second attempt), and "Recent automatic reviews" in the Settings card. A posted review removes the user from the requested reviewers on GitHub, so the
+  pull request leaves the review queue: those lists are the way back.
+Not built: mentions in the description or in inline review comments, a custom word list, choosing the daily limit in the UI (it is in settings.json), a way to
+clear the list. Not verified with a real account: the mention search (`mentions:` with a time, `actor` on the request event), the posted review, cost per review,
+and how a prompt injection in a stranger's diff (a favourite can ask on anyone's pull request) shows in the posted summary.
+
 ### Inspector (right panel for a PR, full page with Back below 900 px)
 Header → status strip → **NEXT STEP** card → quick actions (Approve / Request changes, Ask Claude, Linear issue, Save to notes, GitHub, copy link / Markdown)
 → tabs **Overview · Comments · Files · Pipeline**. Comments (conversation) and Pipeline (timeline, logs, merge with two-step confirm) are built.
