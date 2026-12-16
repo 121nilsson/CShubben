@@ -123,8 +123,10 @@ static class Inspector
                                 + (Favorites.AutoReview.Enabled ? "" : " Automatic reviews are switched off in Settings."))
                             .AutomationName(Favorites.IsAutoReview(pr.Author) ? "Stop automatic reviews for " + pr.Author : "Allow automatic reviews for " + pr.Author)
                         : null),
-                VStack(0, Kit.Muted("Opened"), BodyStrong(Age.Format(pr.CreatedAt, now) + " ago")),
-                VStack(0, Kit.Muted("Updated"), BodyStrong(Age.Format(pr.UpdatedAt, now) + " ago")))
+                // One unit, so the two dates move to the next line together.
+                HStack(12,
+                    VStack(0, Kit.Muted("Opened"), BodyStrong(Age.Format(pr.CreatedAt, now) + " ago")),
+                    VStack(0, Kit.Muted("Updated"), BodyStrong(Age.Format(pr.UpdatedAt, now) + " ago"))))
                 with { Wrap = FlexWrap.Wrap, ColumnGap = 12, RowGap = 8 },
             changes,
             Kit.Muted($"+{pr.Additions}  −{pr.Deletions}  ·  {pr.ChangedFiles} files  ·  size {pr.SizeLabel}  ·  "
