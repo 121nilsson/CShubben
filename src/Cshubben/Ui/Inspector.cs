@@ -111,7 +111,16 @@ static class Inspector
                 HStack(8, Avatars.Of(pr.Author, 28), VStack(0, Kit.Muted("Author"), BodyStrong(pr.Author)),
                     Button(Favorites.IsFavorite(pr.Author) ? "★" : "☆", () => Favorites.Toggle(pr.Author)).SubtleButton().VAlign(VerticalAlignment.Center)
                         .ToolTip(Favorites.IsFavorite(pr.Author) ? "Remove " + pr.Author + " from your favourite people" : "Add " + pr.Author + " to your favourite people")
-                        .AutomationName(Favorites.IsFavorite(pr.Author) ? "Remove from favourite people" : "Add to favourite people")),
+                        .AutomationName(Favorites.IsFavorite(pr.Author) ? "Remove from favourite people" : "Add to favourite people"),
+                    // Only a favourite can be marked for automatic reviews (Settings, Automatic reviews).
+                    Favorites.IsFavorite(pr.Author)
+                        ? Button(Favorites.IsAutoReview(pr.Author) ? "✦" : "✧", () => Favorites.ToggleAutoReview(pr.Author)).SubtleButton().VAlign(VerticalAlignment.Center)
+                            .ToolTip((Favorites.IsAutoReview(pr.Author)
+                                    ? "Claude reviews automatically when " + pr.Author + " asks for your review. Press to stop."
+                                    : "Let " + pr.Author + " get an automatic Claude review when they ask for your review.")
+                                + (Favorites.AutoReview.Enabled ? "" : " Automatic reviews are switched off in Settings."))
+                            .AutomationName(Favorites.IsAutoReview(pr.Author) ? "Stop automatic reviews for " + pr.Author : "Allow automatic reviews for " + pr.Author)
+                        : null),
                 VStack(0, Kit.Muted("Opened"), BodyStrong(Age.Format(pr.CreatedAt, now) + " ago")),
                 VStack(0, Kit.Muted("Updated"), BodyStrong(Age.Format(pr.UpdatedAt, now) + " ago")),
                 VStack(0, Kit.Muted("Comments"), BodyStrong(pr.Comments.ToString()))),

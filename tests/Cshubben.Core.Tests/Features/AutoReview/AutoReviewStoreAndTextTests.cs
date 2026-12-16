@@ -90,6 +90,16 @@ public class AutoReviewStoreAndTextTests
     }
 
     [Fact]
+    public void Comments_github_would_not_place_are_written_into_the_review()
+    {
+        var body = AutoReviewText.Body("Summary.", 0, "priya", "alex", null, new[] { "**Bug: Off by one**\n\nThe loop skips the last item.\n\n`src/A.cs:12`", " " });
+        Assert.DoesNotContain(AutoReviewText.NothingFound, body);
+        Assert.Contains("**Bug: Off by one**", body);
+        Assert.True(body.IndexOf("Summary.", StringComparison.Ordinal) < body.IndexOf("Off by one", StringComparison.Ordinal));
+        Assert.True(body.IndexOf("Off by one", StringComparison.Ordinal) < body.IndexOf("Automated review", StringComparison.Ordinal));
+    }
+
+    [Fact]
     public void The_user_is_told_in_one_line_what_happened()
     {
         Assert.Equal("3 comments for @priya", AutoReviewText.PostedDetail(3, "priya"));

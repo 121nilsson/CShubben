@@ -108,6 +108,7 @@ sealed class NotificationsPage : Component<PageContext>
         NotificationKind.ChangesRequested => ("Changes", Tone.Warning),
         NotificationKind.ReviewRequested or NotificationKind.ReReviewRequested => ("Review", Tone.Accent),
         NotificationKind.Mention => ("Mention", Tone.Accent),
+        NotificationKind.AutoReview => ("Claude", Tone.Accent),
         NotificationKind.ReadyToMerge or NotificationKind.Approved => ("Merge", Tone.Success),
         NotificationKind.LinearAssigned or NotificationKind.LinearOutOfSync => ("Linear", Tone.Warning),
         null => (entry.Count > 1 ? "Digest" : "Info", Tone.Neutral),

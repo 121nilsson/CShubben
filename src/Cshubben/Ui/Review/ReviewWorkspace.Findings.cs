@@ -43,139 +43,36 @@ sealed partial class ReviewWorkspace
     {
         if (S.Findings is { Running: true }) return;
 
-        var title = Props.Pr?.Title ?? (Target.Title.Length > 0 ? Target.Title : Target.Label);
-        var description = Props.Pr?.Description ?? Props.Context.Description;
-        var files = Props.Full.Files;
-        var pr = Props.Pr;
-        var prompt = FindingsPrompts.Build(title, description, files, FindingOutcomes.Store.Examples(Target.Repo));
+        var input = new ClaudeReviewInput(
+            Props.Pr,
+            Target.Repo,
+            Target.Number,
+            Props.Pr?.Title ?? (Target.Title.Length > 0 ? Target.Title : Target.Label),
+            Props.Pr?.Description ?? Props.Context.Description,
+            Props.Full.Files,
+            Props.Context.HeadSha,
+            withCode,
+            AppServices.Current.Settings.ClonesFolder);
+        var prompt = ClaudeReviewRun.Prompt(input);
 
-        Update(s => s with { Findings = new FindingsState { Running = true, WithCode = withCode, Note = NoteFor(prompt) } });
-        var headSha = Props.Context.HeadSha;
-        var repo = Target.Repo;
-        var number = Target.Number;
-        var clonesFolder = AppServices.Current.Settings.ClonesFolder;
+        Update(s => s with { Findings = new FindingsState { Running = true, WithCode = withCode, Note = ClaudeReviewRun.NoteFor(prompt) } });
         Run(async () =>
         {
-            ClaudeResult result;
-            string? basis = null;
-            string? lookups = null;
-            try
+            var outcome = await ClaudeReviewRun.RunAsync(input, prompt, CancellationToken.None);
+            Update(s => s with
             {
-                var claude = IntegrationServices.Claude;
-                var pair = new PromptPair(prompt.SystemPrompt, prompt.UserPrompt);
-
-                // Threads, checks, linked issues, repository rules and the lookup tools. Extra: without them the review still runs.
-                PrAssistSession? session = null;
-                if (pr is not null && !claude.IsDemo)
+                Findings = new FindingsState
                 {
-                    try
-                    {
-                        session = await IntegrationServices.PrAssist.OpenAsync(pr, CancellationToken.None);
-                    }
-                    catch (Exception ex) when (ex is not OperationCanceledException)
-                    {
-                        session = null;
-                    }
-                }
-
-                if (session is not null)
-                {
-                    pair = Prompts.WithPrContext(pair, session.Context);
-                    basis = session.Context.Describe();
-                }
-
-                var request = new ClaudeRequest(pair.SystemPrompt, pair.UserPrompt)
-                {
-                    Feature = ClaudeFeature.Review,
-                    Timeout = ClaudeRequest.ReviewTimeout,
-                    KeepOnlyGitHubLinks = false,
-                };
-
-                PrToolSet? tools = null;
-                McpToolHost? host = null;
-                string? startFailure = null;
-                var connections = 0;
-                if (session is not null)
-                {
-                    tools = new PrToolSet(session.Backend);
-                    host = McpToolHost.TryStart(tools, PrToolSet.ServerName, PrToolSet.QualifiedNames, PrToolSet.MaxCalls + 3, out startFailure);
-                    if (host is not null)
-                    {
-                        var withTools = Prompts.WithPrTools(pair);
-                        request = request with { SystemPrompt = withTools.SystemPrompt, Tools = host.Access };
-                    }
-                }
-
-                // Review with code: the head of the pull request in a temporary worktree that Claude may read (Read, Grep, Glob; nothing else).
-                CodeCheckout? checkout = null;
-                string? checkoutFailure = null;
-                if (withCode)
-                {
-                    try
-                    {
-                        checkout = await CodeCheckout.OpenAsync(clonesFolder, repo, headSha, _ => { }, CancellationToken.None, CodeWorktree.PullRef(number));
-                        request = request with
-                        {
-                            SystemPrompt = request.SystemPrompt + "\n\n" + CodeWorktree.ReviewPromptRules(repo, checkout.Sha, ClaudeCodeAccess.DefaultMaxTurns),
-                            Code = new ClaudeCodeAccess(checkout.Folder),
-                        };
-                        var codeNote = "the code of " + repo + " at the head " + checkout.Sha[..7] + " (Read, Grep and Glob in a temporary checkout; at most "
-                            + ClaudeCodeAccess.DefaultMaxTurns + " steps and $" + ClaudeCodeAccess.DefaultBudgetUsd.ToString("0.00", CultureInfo.InvariantCulture) + ")";
-                        basis = string.IsNullOrEmpty(basis) ? codeNote : basis.TrimEnd('.') + "; " + codeNote;
-                    }
-                    catch (CodeCheckoutException ex)
-                    {
-                        checkoutFailure = ex.Message;
-                    }
-                }
-
-                try
-                {
-                    result = checkoutFailure is null
-                        ? await claude.RunAsync(request, CancellationToken.None)
-                        : ClaudeResult.Fail(ClaudeErrorKind.Failed, "The code could not be checked out: " + checkoutFailure, "", TimeSpan.Zero);
-                }
-                finally
-                {
-                    connections = host?.Connections ?? 0;
-                    host?.Dispose();
-                    checkout?.Dispose();
-                }
-
-                lookups = ToolStatus.Describe(tools is not null, startFailure, connections, tools is null ? null : PrToolSet.Describe(tools.Calls));
-            }
-            catch (Exception ex) when (ex is not OperationCanceledException)
-            {
-                result = ClaudeResult.Fail(ClaudeErrorKind.Failed, ex.Message, "", TimeSpan.Zero);
-            }
-
-            var next = new FindingsState { Note = NoteFor(prompt), Basis = basis ?? "", Lookups = lookups ?? "" };
-            if (!result.Success)
-            {
-                next = next with { Error = result.Error == ClaudeErrorKind.AuthFailed ? ClaudeAuth.Hint : (result.ErrorMessage ?? "Claude could not review the pull request.") };
-            }
-            else if (FindingsParser.TryParse(result.Text) is not { } parsed)
-            {
-                next = next with { Error = "Claude's answer could not be read as a list of findings. Try again." };
-            }
-            else
-            {
-                var meta = new List<string>();
-                if (result.Model.Length > 0) meta.Add(result.Model);
-                meta.Add(result.Duration.TotalSeconds.ToString("0", CultureInfo.InvariantCulture) + " s");
-                if (result.CostUsd > 0) meta.Add("$" + result.CostUsd.ToString("0.00", CultureInfo.InvariantCulture));
-                next = next with { Result = FindingVerifier.Verify(parsed.Summary, parsed.Findings, files), Meta = string.Join(" · ", meta) };
-            }
-
-            Update(s => s with { Findings = next });
+                    Note = outcome.Note,
+                    Basis = outcome.Basis,
+                    Lookups = outcome.Lookups,
+                    Error = outcome.Error,
+                    Result = outcome.Result,
+                    Meta = outcome.Meta,
+                },
+            });
         }, s => s with { Findings = null });
     }
-
-    private static string NoteFor(FindingsPrompt prompt) =>
-        prompt.FilesSkipped.Count == 0 && !prompt.Truncated
-            ? ""
-            : "Claude did not see " + (prompt.FilesSkipped.Count == 1 ? "1 file" : prompt.FilesSkipped.Count + " files")
-              + " (lock files, generated code, binaries or too large)" + (prompt.Truncated ? " and some of the diff was cut" : "") + ".";
 
     /// <summary>Keeps what happened to a finding, so the next review in this repository learns from it. A full disk must not break the review.</summary>
     private void RememberOutcome(ReviewFinding finding, bool added)

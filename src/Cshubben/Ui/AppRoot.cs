@@ -94,6 +94,7 @@ sealed class AppRoot : Component
                 IntegrationWiring.AttachGitHub(services);
                 NotificationsHub.OnSnapshot(loaded, services.Settings, services.IsDemo);
                 BackgroundWatch.Tick(loaded, services.Settings, services.IsDemo, services);
+                AutoReviewService.Tick(loaded, services.Settings, services.IsDemo, services);
                 PagePrefetch.Tick(loaded, services);
                 setError(null);
                 pausedUntil.Current = null;
@@ -219,6 +220,7 @@ sealed class AppRoot : Component
         NotificationsHub.SelectPr = id => { setPage(snap.Find(id)?.Role == PrRole.Authored ? Page.Mine : Page.Reviews); Select(id); };
         NotificationsHub.OpenErrors = app => { Pages.ErrorsFocus.Request(app); setPage(Page.Errors); };
         Favorites.Update(settings.FavoritePeople, people => SaveSettings(settings with { FavoritePeople = people }));
+        Favorites.UpdateAutoReview(settings.AutoReview, auto => SaveSettings(settings with { AutoReview = auto }));
         PipelineServices.Merged = _ => Refresh();
         PipelineServices.Reviewed = Refresh;
 

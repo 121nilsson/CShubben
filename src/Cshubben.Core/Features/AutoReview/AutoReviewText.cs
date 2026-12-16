@@ -14,11 +14,14 @@ public static class AutoReviewText
     /// <param name="summary">Claude's own summary; may be empty.</param>
     /// <param name="comments">How many inline comments go with the review.</param>
     /// <param name="notSeen">A sentence about files that were left out of the prompt; empty when all were shown.</param>
-    public static string Body(string? summary, int comments, string askedBy, string viewer, string? notSeen = null)
+    /// <param name="inBody">Comments written out here instead of on their lines, for when GitHub would not place them; each is one block of Markdown.</param>
+    public static string Body(string? summary, int comments, string askedBy, string viewer, string? notSeen = null, IReadOnlyList<string>? inBody = null)
     {
         var parts = new List<string>();
         if (!string.IsNullOrWhiteSpace(summary)) parts.Add(summary.Trim());
-        if (comments <= 0) parts.Add(NothingFound);
+        var written = inBody?.Where(b => !string.IsNullOrWhiteSpace(b)).Select(b => b.Trim()).ToList() ?? new List<string>();
+        if (comments <= 0 && written.Count == 0) parts.Add(NothingFound);
+        parts.AddRange(written);
         if (!string.IsNullOrWhiteSpace(notSeen)) parts.Add(notSeen.Trim());
         parts.Add("---\n" + Footer(askedBy, viewer));
         return string.Join("\n\n", parts);

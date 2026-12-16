@@ -389,6 +389,7 @@ sealed class SettingsPage : Component<PageContext>
                 claudeCard.Margin(0, 0, 0, 12),
                 AppOptions.ReposFirst ? null : reposCard.Margin(0, 0, 0, 12),
                 peopleCard.Margin(0, 0, 0, 12),
+                AutoReviewCard.Build(settings).Margin(0, 0, 0, 12),
                 Kit.SettingsCard("GitHub writes",
                     "Off by default: merging, reviewing, commenting and re-running jobs are only simulated (dry run) until you turn this on.",
                     ToggleSwitch(settings.AllowGitHubWrites, v => Save(settings with { AllowGitHubWrites = v }), "On", "Off", "Allow writes to GitHub"))
