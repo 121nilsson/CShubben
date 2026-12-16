@@ -165,15 +165,17 @@ sealed partial class ReviewWorkspace
             else if (open.Count == 0)
                 body.Add(Kit.Muted("All findings are handled."));
 
+            // Above the findings: whether they were checked a second time is what tells how far to trust them.
             if (state.Unchecked) body.Add(Parts.Banner("Not checked", state.Check, Tone.Warning));
+            else if (state.Check.Length > 0) body.Add(Kit.Muted(state.Check).TextWrapping());
 
             foreach (var finding in open) body.Add(FindingCard(finding));
 
-            if (state.Check.Length > 0 && !state.Unchecked)
+            if (result.Refuted.Count > 0)
             {
-                body.Add(Kit.Muted(state.Check + (result.Refuted.Count == 0 ? "" : " Dropped: "
+                body.Add(Kit.Muted("Did not hold when checked a second time: "
                     + string.Join("; ", result.Refuted.Take(4).Select(r => FindingText.Where(r.Finding) + " \"" + r.Finding.Title + "\" (" + r.Reason.TrimEnd('.') + ")"))
-                    + (result.Refuted.Count > 4 ? "; …" : "") + ".")).TextWrapping());
+                    + (result.Refuted.Count > 4 ? "; …" : "") + ".").TextWrapping());
             }
 
             if (result.Rejected.Count > 0)
