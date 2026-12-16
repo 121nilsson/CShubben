@@ -18,6 +18,11 @@ public class ReviewAskTests
     [InlineData("@alex I'm not sure about the locking, can you review?")]
     [InlineData("@alex kolla gärna på den här")]
     [InlineData("Ready now. @alex can you look over the migration")]
+    [InlineData("@alex review")]
+    [InlineData("cc @alex PTAL")]
+    [InlineData("@alex re-review")]
+    [InlineData("Thanks for your review @alex, could you take another look?")]
+    [InlineData("@alex behöver din granskning här, kan du kika?")]
     public void A_mention_with_a_word_for_reviewing_is_a_request(string body) => Assert.True(ReviewAsk.Matches(body, "alex"));
 
     [Theory]
@@ -28,6 +33,14 @@ public class ReviewAskTests
     [InlineData("")]
     [InlineData(null)]
     [InlineData("@alex merged, it looks fine")]
+    [InlineData("@alex thanks for the review!")]
+    [InlineData("Thanks for the quick review @alex")]
+    [InlineData("Addressed the review comments from @alex")]
+    [InlineData("As @alex said in his review, this is racy")]
+    [InlineData("@alex reviewed this last week")]
+    [InlineData("@alex tack för din review")]
+    [InlineData("@alex could you address the review comments?")]
+    [InlineData("The review of the schema is tracked elsewhere, @alex knows")]
     public void No_mention_of_the_viewer_or_no_such_word_is_not_a_request(string? body) => Assert.False(ReviewAsk.Matches(body, "alex"));
 
     [Theory]
