@@ -49,7 +49,8 @@ shown at the next refresh); the demo shows a sample. Pure ranking, covered by te
 ### Automatic reviews (`Features/AutoReview`, `Composition/AutoReviewPlanner.cs`, `Services/AutoReviewService.cs`, `Ui/Pages/AutoReviewCard.cs`)
 A favourite who is also **marked** (Settings, Automatic reviews, or ✦ next to the author in the inspector) can get a Claude review without the user pressing anything.
 Off by default (`AppSettings.AutoReview`); needs "Allow writes to GitHub" and Claude Code, and runs only while the app runs (once per refresh, one review at a time).
-- **Who asked counts, not whose code it is**: the actor of the review request, or the author of the comment. Never the user's own pull request, a draft or a bot.
+- **Who asked counts, not whose code it is**: the actor of the review request, or the author of the comment. Never the user's own pull request or a bot.
+  A review request on a draft waits until the draft is ready; a comment that asks is answered on a draft too, because it is an explicit ask.
 - **Trigger 1, review request**: a pending *personal* request in the review queue (`ReviewInfo.RequestedAt` / `RequestedBy`, from the newest `ReviewRequestedEvent`
   for the viewer; a team request does not count). A new request after new commits is a new trigger.
 - **Trigger 2, comment**: a conversation comment that mentions the user and has a sentence that uses a word for reviewing, in English or Swedish, as a request
