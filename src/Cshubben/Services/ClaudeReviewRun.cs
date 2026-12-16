@@ -215,7 +215,8 @@ static class ClaudeReviewRun
             host?.Dispose();
         }
 
-        return (result, ToolStatus.Describe(tools is not null, startFailure, connections, tools is null ? null : PrToolSet.Describe(tools.Calls)));
+        // Null when the run had no lookup tools (the demo, a pull request that is not in the lists).
+        return (result, ToolStatus.Describe(tools is not null, startFailure, connections, tools is null ? null : PrToolSet.Describe(tools.Calls)) ?? "");
     }
 
     /// <summary>Model, time and cost of the runs together.</summary>
