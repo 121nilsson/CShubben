@@ -81,6 +81,13 @@ public class AutoReviewStoreAndTextTests
     }
 
     [Fact]
+    public void A_review_the_owner_started_themself_says_so()
+    {
+        var body = AutoReviewText.Body("Fine.", 1, "Alex", "alex");
+        Assert.EndsWith("*Automated review by Claude, started by @alex, who has not read it yet.*", body);
+    }
+
+    [Fact]
     public void A_review_without_comments_says_so_and_names_what_claude_did_not_see()
     {
         var body = AutoReviewText.Body("", 0, "priya", "alex", "Claude did not see 2 files (lock files, generated code, binaries or too large).");
@@ -108,9 +115,35 @@ public class AutoReviewStoreAndTextTests
         Assert.Equal("not posted for @priya: Claude timed out", AutoReviewText.FailedDetail("priya", "Claude timed out"));
 
         var record = AutoReviewRecord.Start(Trigger("k"), Now);
-        Assert.Equal("Started", AutoReviewText.Outcome(record));
+        Assert.Equal("Did not finish", AutoReviewText.Outcome(record));
         Assert.Equal("Posted, 2 comments", AutoReviewText.Outcome(record with { State = AutoReviewState.Posted, Comments = 2 }));
         Assert.Equal("Not posted: no diff", AutoReviewText.Outcome(record with { State = AutoReviewState.Failed, Detail = "no diff" }));
         Assert.Equal("Skipped: closed", AutoReviewText.Outcome(record with { State = AutoReviewState.Skipped, Detail = "closed" }));
+    }
+
+    [Fact]
+    public void A_running_review_says_what_it_is_doing_and_for_how_long()
+    {
+        var trigger = Trigger("k");
+        var running = AutoReviewProgress.Start(trigger, Now);
+        Assert.Equal((trigger.Key, trigger.PrId, trigger.Url, trigger.AskedBy), (running.Key, running.PrId, running.Url, running.AskedBy));
+        Assert.Equal(AutoReviewStage.Reading, running.Stage);
+
+        var what = trigger.Repo + " #" + trigger.Number;
+        Assert.Equal("Reviewing " + what, AutoReviewText.RunningShort(running));
+        Assert.Equal("Reading the pull request · just started", AutoReviewText.RunningLine(running, Now.AddSeconds(59)));
+        Assert.Equal("Claude is reviewing · 1 min", AutoReviewText.RunningLine(running with { Stage = AutoReviewStage.Reviewing }, Now.AddSeconds(60)));
+        Assert.Equal("Checking the findings · 12 min", AutoReviewText.RunningLine(running with { Stage = AutoReviewStage.Checking }, Now.AddMinutes(12.9)));
+        Assert.Equal("Posting the review · 14 min", AutoReviewText.RunningLine(running with { Stage = AutoReviewStage.Posting }, Now.AddMinutes(14)));
+        Assert.Equal(
+            "Automatic review of " + what + " for @" + trigger.AskedBy + ". Claude is reviewing, 3 min.",
+            AutoReviewText.RunningSentence(running with { Stage = AutoReviewStage.Reviewing }, Now.AddMinutes(3)));
+    }
+
+    [Fact]
+    public void A_clock_that_went_backwards_does_not_give_a_negative_time()
+    {
+        var running = AutoReviewProgress.Start(Trigger("k"), Now);
+        Assert.Equal("just started", AutoReviewText.Elapsed(running.StartedAt, Now.AddMinutes(-5)));
     }
 }

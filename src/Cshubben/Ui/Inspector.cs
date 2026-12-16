@@ -1,3 +1,4 @@
+using Cshubben.Core.Features.AutoReview;
 using Cshubben.Core.Shared;
 using Cshubben.Core.Logic;
 using Cshubben.Core.Model;
@@ -130,7 +131,13 @@ static class Inspector
                 with { Wrap = FlexWrap.Wrap, ColumnGap = 12, RowGap = 8 },
             changes,
             Kit.Muted($"+{pr.Additions}  −{pr.Deletions}  ·  {pr.ChangedFiles} files  ·  size {pr.SizeLabel}  ·  "
-                + (pr.Comments == 1 ? "1 comment" : pr.Comments + " comments")).TextWrapping()));
+                + (pr.Comments == 1 ? "1 comment" : pr.Comments + " comments")).TextWrapping(),
+            // The automatic review of this pull request is being made right now.
+            AutoReviewService.Running is { } running && running.PrId == pr.Id
+                ? HStack(8,
+                    ProgressRing().IsActive().Width(16).Height(16).VAlign(VerticalAlignment.Center),
+                    Kit.Muted("Automatic review for @" + running.AskedBy + " · " + AutoReviewText.RunningLine(running, DateTimeOffset.UtcNow)).TextWrapping())
+                : null));
 
         var description = Card(VStack(6, BodyStrong("Description"), Kit.Md(MarkdownTidy.Tidy(pr.Description))));
         var linear = Component<LinearPrCard, PullRequest>(pr).WithKey("linear-" + pr.Id);

@@ -15,7 +15,8 @@ namespace Cshubben.Services;
 
 /// <summary>
 /// Automatic reviews: when a marked favourite asks for the user's review (a personal review request, or a comment that mentions the
-/// user and asks), Claude reviews the pull request and the result is posted as one comment review with inline comments. This is the
+/// user and asks), or the user writes such a comment themself on any pull request, Claude reviews the pull request and the result is
+/// posted as one comment review with inline comments. This is the
 /// only place where the app posts to GitHub without a button press, so it does nothing unless the feature is on, writes to GitHub
 /// are allowed and Claude Code is installed; it never approves or requests changes; every posted review says that it is automatic.
 /// Called at every refresh. One review at a time, never throws, and every request is recorded before any work starts so the same
@@ -40,23 +41,54 @@ static class AutoReviewService
         var store = new AutoReviewStore(null);
         var now = DateTimeOffset.UtcNow;
         store.Put(new AutoReviewRecord(
-            "demo:1", "r3", "acme/api", 401, "Add audit log for role changes", "https://github.com/acme/api/pull/401", "priya",
+            "demo:1", "w3", "acme/api", 388, "Validate webhook signatures", "https://github.com/acme/api/pull/388", "priya",
             AutoReviewState.Posted, 3, "", "", 1, now.AddHours(-9), now.AddHours(-9).AddMinutes(4)));
+        store.Put(AutoReviewRecord.Start(DemoTrigger(now), DemoRunning.StartedAt));
         store.Put(new AutoReviewRecord(
             "demo:2", "w9", "acme/web", 874, "Debounce the search box", "https://github.com/acme/web/pull/874", "priya",
             AutoReviewState.Failed, 0, "New commits arrived while Claude was reading, so the review was not posted.", "", 2, now.AddHours(-2), now.AddHours(-2).AddMinutes(6)));
         return store;
     });
 
+    /// <summary>The demo shows a review that is running, so the screenshots show how that looks.</summary>
+    private static readonly AutoReviewProgress DemoRunning =
+        AutoReviewProgress.Start(DemoTrigger(DateTimeOffset.UtcNow), DateTimeOffset.UtcNow.AddMinutes(-3)) with { Stage = AutoReviewStage.Reviewing };
+
     private static int _busy;
+    private static AutoReviewProgress? _running;
     private static DateTimeOffset _mentionsAt = DateTimeOffset.MinValue;
     private static IReadOnlyList<PrMention> _mentions = Array.Empty<PrMention>();
 
     /// <summary>What was reviewed so far. In memory only in the demo.</summary>
     public static AutoReviewStore Store => StoreLazy.Value;
 
-    /// <summary>True while a review is being made.</summary>
-    public static bool IsBusy => Volatile.Read(ref _busy) != 0;
+    /// <summary>The review that is being made right now and the step it is on; null when none is.</summary>
+    public static AutoReviewProgress? Running => AppOptions.Demo ? DemoRunning : Volatile.Read(ref _running);
+
+    /// <summary>Raised, on any thread, when a review starts, moves to its next step or ends.</summary>
+    public static event Action? Changed;
+
+    private static AutoReviewTrigger DemoTrigger(DateTimeOffset now) => new(
+        "demo:3", AutoReviewTriggerKind.ReviewRequest, "r3", "acme/api", 401, "Add audit log for role changes",
+        "https://github.com/acme/api/pull/401", "priya", now.AddMinutes(-4));
+
+    private static void SetRunning(AutoReviewProgress? running)
+    {
+        Volatile.Write(ref _running, running);
+        try
+        {
+            Changed?.Invoke();
+        }
+        catch (Exception)
+        {
+            // A listener that fails must not stop the review.
+        }
+    }
+
+    private static void SetStage(AutoReviewStage stage)
+    {
+        if (Volatile.Read(ref _running) is { } running && running.Stage != stage) SetRunning(running with { Stage = stage });
+    }
 
     /// <summary>Why nothing can be posted right now, for the settings card; null when all is well or the feature is off.</summary>
     public static string? Blocked(AppSettings settings)
@@ -123,6 +155,8 @@ static class AutoReviewService
         finally
         {
             Interlocked.Exchange(ref _busy, 0);
+            // After the outcome is recorded, so whoever listens reads the finished record.
+            if (Volatile.Read(ref _running) is not null) SetRunning(null);
         }
     }
 
@@ -131,6 +165,7 @@ static class AutoReviewService
         // Recorded first: if this cannot be written, nothing is reviewed, because a review nobody remembers could be posted twice.
         var record = AutoReviewRecord.Start(trigger, DateTimeOffset.UtcNow);
         Store.Put(record);
+        SetRunning(AutoReviewProgress.Start(trigger, record.At));
 
         string failure;
         try
@@ -158,7 +193,8 @@ static class AutoReviewService
                 WithCode: CodeWorktree.IsCommit(context.HeadSha) && CodeCheckout.Available(settings.ClonesFolder, trigger.Repo),
                 settings.ClonesFolder, ClaudeFeature.AutoReview, CodeOptional: true);
             var prompt = ClaudeReviewRun.Prompt(input);
-            var outcome = await ClaudeReviewRun.RunAsync(input, prompt, ct).ConfigureAwait(false);
+            SetStage(AutoReviewStage.Reviewing);
+            var outcome = await ClaudeReviewRun.RunAsync(input, prompt, ct, () => SetStage(AutoReviewStage.Checking)).ConfigureAwait(false);
             if (outcome.Result is not { } result)
             {
                 Finish(record with { State = AutoReviewState.Failed, Detail = outcome.Error, HeadSha = context.HeadSha });
@@ -174,7 +210,8 @@ static class AutoReviewService
 
             // The review took minutes. Post only if it is still wanted and still about the code that is there.
             settings = AppServices.Current.Settings;
-            if (!settings.AutoReview.Enabled || !settings.AllowGitHubWrites || !settings.AutoReview.Allows(trigger.AskedBy))
+            var askedForThemself = string.Equals(trigger.AskedBy, snapshot.Viewer, StringComparison.OrdinalIgnoreCase);
+            if (!settings.AutoReview.Enabled || !settings.AllowGitHubWrites || (!askedForThemself && !settings.AutoReview.Allows(trigger.AskedBy)))
             {
                 Finish(record with { State = AutoReviewState.Skipped, Detail = "Automatic reviews were switched off while Claude was reading.", HeadSha = context.HeadSha });
                 return;
@@ -191,6 +228,7 @@ static class AutoReviewService
                 .Select(f => new PendingComment(Guid.NewGuid().ToString("N"), f.Path, f.Line, f.Side, null, FindingText.CommentBody(f), DateTimeOffset.UtcNow))
                 .ToList();
 
+            SetStage(AutoReviewStage.Posting);
             review.DryRun = false;
             try
             {

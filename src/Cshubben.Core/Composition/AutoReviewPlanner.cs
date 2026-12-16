@@ -28,14 +28,15 @@ public static class AutoReviewPlanner
         if (!settings.Enabled) return null;
         if (!writesAllowed) return "Nothing is posted while writes to GitHub are off. Turn on \"Allow writes to GitHub\" below.";
         if (!claudeAvailable) return "Claude Code is not installed, so no review can be made. Install it and sign in (claude auth login).";
-        if (settings.People.Count == 0) return "Nobody is marked yet. Press ✦ on a favourite to let them ask.";
+        // Nobody being marked is not a problem: the user can still ask for themself.
         return null;
     }
 
     /// <summary>
     /// The requests to answer, oldest first, at most what the daily limit leaves. Rules: the feature is on; the person who asked is a
-    /// marked favourite, not a bot and not the viewer; the pull request is not the viewer's own; a review request on a draft waits
-    /// until the draft is ready, a comment that asks is answered on a draft too; the request was made
+    /// marked favourite, not a bot, and the pull request is not the viewer's own; or the viewer asked for themself in a comment, which
+    /// counts on any pull request; a review request on a draft waits until the draft is ready, a comment that asks is answered on a
+    /// draft too; the request was made
     /// after the feature was switched on and after the person was marked; it has not been answered (a posted review also answers every
     /// earlier request on the same pull request) and has not failed <see cref="MaxAttempts"/> times; one request per pull request.
     /// </summary>
@@ -56,7 +57,7 @@ public static class AutoReviewPlanner
         ArgumentNullException.ThrowIfNull(records);
 
         var viewer = snapshot.Viewer;
-        if (!settings.Enabled || settings.People.Count == 0 || string.IsNullOrWhiteSpace(viewer)) return Array.Empty<AutoReviewTrigger>();
+        if (!settings.Enabled || string.IsNullOrWhiteSpace(viewer)) return Array.Empty<AutoReviewTrigger>();
         var since = settings.Since ?? fallbackSince;
 
         var found = new List<AutoReviewTrigger>();
@@ -75,10 +76,14 @@ public static class AutoReviewPlanner
         foreach (var mention in mentions)
         {
             // A draft counts here: someone who writes "review, please" on their draft wants it read as it is.
-            if (Same(mention.Author, viewer)) continue;
             foreach (var comment in mention.Comments)
             {
-                if (!MayAsk(comment.Author, viewer, settings, since, comment.At)) continue;
+                // The viewer may ask for themself, on any pull request and their own too: mentioning yourself is no accident.
+                // Anyone else must be marked, and never gets a review of the viewer's own pull request.
+                var allowed = Same(comment.Author, viewer)
+                    ? comment.At > since
+                    : !Same(mention.Author, viewer) && MayAsk(comment.Author, viewer, settings, since, comment.At);
+                if (!allowed) continue;
                 if (!ReviewAsk.Matches(comment.Body, viewer)) continue;
                 found.Add(new AutoReviewTrigger(
                     "comment:" + comment.Id,
