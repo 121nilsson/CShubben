@@ -34,7 +34,8 @@ public static class AutoReviewPlanner
 
     /// <summary>
     /// The requests to answer, oldest first, at most what the daily limit leaves. Rules: the feature is on; the person who asked is a
-    /// marked favourite, not a bot and not the viewer; the pull request is not the viewer's own and not a draft; the request was made
+    /// marked favourite, not a bot and not the viewer; the pull request is not the viewer's own; a review request on a draft waits
+    /// until the draft is ready, a comment that asks is answered on a draft too; the request was made
     /// after the feature was switched on and after the person was marked; it has not been answered (a posted review also answers every
     /// earlier request on the same pull request) and has not failed <see cref="MaxAttempts"/> times; one request per pull request.
     /// </summary>
@@ -73,7 +74,8 @@ public static class AutoReviewPlanner
 
         foreach (var mention in mentions)
         {
-            if (mention.IsDraft || Same(mention.Author, viewer)) continue;
+            // A draft counts here: someone who writes "review, please" on their draft wants it read as it is.
+            if (Same(mention.Author, viewer)) continue;
             foreach (var comment in mention.Comments)
             {
                 if (!MayAsk(comment.Author, viewer, settings, since, comment.At)) continue;

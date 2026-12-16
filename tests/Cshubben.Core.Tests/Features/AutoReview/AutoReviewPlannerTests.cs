@@ -125,11 +125,20 @@ public class AutoReviewPlannerTests
     }
 
     [Fact]
-    public void The_viewers_own_pull_request_and_a_draft_are_never_reviewed_from_a_comment()
+    public void The_viewers_own_pull_request_is_never_reviewed_from_a_comment()
     {
         var comment = Comment("c1", "priya", "@alex review please");
         Assert.Empty(Plan(Snapshot(), Settings("priya"), new[] { Mention("w", "Alex", comment) }));
-        Assert.Empty(Plan(Snapshot(), Settings("priya"), new[] { Mention("w", "tom", comment) with { IsDraft = true } }));
+        Assert.Empty(Plan(Snapshot(), Settings("priya"), new[] { Mention("w", "Alex", comment) with { IsDraft = true } }));
+    }
+
+    [Fact]
+    public void A_comment_that_asks_on_a_draft_gets_a_review()
+    {
+        var mentions = new[] { Mention("w", "tom", Comment("c1", "priya", "@alex review please")) with { IsDraft = true } };
+        var t = Assert.Single(Plan(Snapshot(), Settings("priya"), mentions));
+        Assert.Equal(AutoReviewTriggerKind.Comment, t.Kind);
+        Assert.Equal("comment:c1", t.Key);
     }
 
     [Fact]
