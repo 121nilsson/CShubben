@@ -15,7 +15,8 @@ namespace Cshubben.Services;
 
 /// <summary>
 /// Automatic reviews: when a marked favourite asks for the user's review (a personal review request, or a comment that mentions the
-/// user and asks), Claude reviews the pull request and the result is posted as one comment review with inline comments. This is the
+/// user and asks), or the user writes such a comment themself on any pull request, Claude reviews the pull request and the result is
+/// posted as one comment review with inline comments. This is the
 /// only place where the app posts to GitHub without a button press, so it does nothing unless the feature is on, writes to GitHub
 /// are allowed and Claude Code is installed; it never approves or requests changes; every posted review says that it is automatic.
 /// Called at every refresh. One review at a time, never throws, and every request is recorded before any work starts so the same
@@ -209,7 +210,8 @@ static class AutoReviewService
 
             // The review took minutes. Post only if it is still wanted and still about the code that is there.
             settings = AppServices.Current.Settings;
-            if (!settings.AutoReview.Enabled || !settings.AllowGitHubWrites || !settings.AutoReview.Allows(trigger.AskedBy))
+            var askedForThemself = string.Equals(trigger.AskedBy, snapshot.Viewer, StringComparison.OrdinalIgnoreCase);
+            if (!settings.AutoReview.Enabled || !settings.AllowGitHubWrites || (!askedForThemself && !settings.AutoReview.Allows(trigger.AskedBy)))
             {
                 Finish(record with { State = AutoReviewState.Skipped, Detail = "Automatic reviews were switched off while Claude was reading.", HeadSha = context.HeadSha });
                 return;

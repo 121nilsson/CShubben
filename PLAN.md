@@ -51,6 +51,9 @@ A favourite who is also **marked** (Settings, Automatic reviews, or ✦ next to 
 Off by default (`AppSettings.AutoReview`); needs "Allow writes to GitHub" and Claude Code, and runs only while the app runs (once per refresh, one review at a time).
 - **Who asked counts, not whose code it is**: the actor of the review request, or the author of the comment. Never the user's own pull request or a bot.
   A review request on a draft waits until the draft is ready; a comment that asks is answered on a draft too, because it is an explicit ask.
+- **The user can ask for themself**: the same comment ("@me review, please") written by the user starts a review of any pull request, their own and drafts
+  too, with nobody marked. It must be newer than the switch (`Since`). Setting oneself as reviewer starts nothing: that is also how a review is taken by hand.
+  The posted review then ends "started by @me, who has not read it yet".
 - **Trigger 1, review request**: a pending *personal* request in the review queue (`ReviewInfo.RequestedAt` / `RequestedBy`, from the newest `ReviewRequestedEvent`
   for the viewer; a team request does not count). A new request after new commits is a new trigger.
 - **Trigger 2, comment**: a conversation comment that mentions the user and has a sentence that uses a word for reviewing, in English or Swedish, as a request

@@ -46,7 +46,7 @@ static class AutoReviewCard
         return Kit.SettingsCard("Automatic reviews",
             "When a marked favourite requests your review, or asks for it in a comment that mentions you (\"@you review, please\"), Claude reviews "
             + "the pull request and the app posts the result in your name. It only comments, never approves or requests changes, and every review "
-            + "says that it is automatic and that you have not read it.",
+            + "says that it is automatic and that you have not read it. You can start one yourself the same way: write that comment on any pull request.",
             ToggleSwitch(auto.Enabled, v => Favorites.SaveAutoReview(auto.WithEnabled(v, DateTimeOffset.UtcNow)), "On", "Off", "Review automatically when a marked favourite asks"),
             blocked is null ? Empty() : Parts.Banner("Nothing will be posted", blocked, Tone.Warning),
             VStack(6, Parts.Label("Who may ask"), who),

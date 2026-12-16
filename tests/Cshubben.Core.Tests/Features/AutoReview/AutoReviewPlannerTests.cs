@@ -125,11 +125,37 @@ public class AutoReviewPlannerTests
     }
 
     [Fact]
-    public void The_viewers_own_pull_request_is_never_reviewed_from_a_comment()
+    public void The_viewers_own_pull_request_is_never_reviewed_because_someone_else_asked()
     {
         var comment = Comment("c1", "priya", "@alex review please");
         Assert.Empty(Plan(Snapshot(), Settings("priya"), new[] { Mention("w", "Alex", comment) }));
         Assert.Empty(Plan(Snapshot(), Settings("priya"), new[] { Mention("w", "Alex", comment) with { IsDraft = true } }));
+    }
+
+    [Fact]
+    public void The_viewer_can_ask_for_themself_in_a_comment_on_any_pull_request()
+    {
+        // Nobody is marked, the author is not a favourite, and it works on the viewer's own pull request and on a draft.
+        var own = Comment("c1", "Alex", "@alex review please");
+        var t = Assert.Single(Plan(Snapshot(), Settings(), new[] { Mention("w", "tom", own) }));
+        Assert.Equal(("comment:c1", AutoReviewTriggerKind.Comment, "Alex"), (t.Key, t.Kind, t.AskedBy));
+        Assert.Single(Plan(Snapshot(), Settings(), new[] { Mention("w", "alex", own) }));
+        Assert.Single(Plan(Snapshot(), Settings(), new[] { Mention("w", "tom", own) with { IsDraft = true } }));
+    }
+
+    [Fact]
+    public void The_viewers_own_comment_must_ask_and_must_be_newer_than_the_switch()
+    {
+        Assert.Empty(Plan(Snapshot(), Settings(), new[] { Mention("w", "tom", Comment("c1", "alex", "@alex note to self: check the retry loop")) }));
+        Assert.Empty(Plan(Snapshot(), Settings(), new[] { Mention("w", "tom", Comment("c1", "alex", "review please")) }));
+        Assert.Empty(Plan(Snapshot(), Settings(), new[] { Mention("w", "tom", Comment("c1", "alex", "@alex review please", hoursAgo: 72)) }));
+        Assert.Empty(Plan(Snapshot(), Settings() with { Enabled = false }, new[] { Mention("w", "tom", Comment("c1", "alex", "@alex review please")) }));
+    }
+
+    [Fact]
+    public void Being_set_as_reviewer_by_oneself_starts_nothing()
+    {
+        Assert.Empty(Plan(Snapshot((Pr("a", author: "priya"), Now.AddHours(-1), "alex")), Settings("priya")));
     }
 
     [Fact]
@@ -230,7 +256,8 @@ public class AutoReviewPlannerTests
         Assert.Null(AutoReviewPlanner.Blocked(Settings("priya") with { Enabled = false }, false, false));
         Assert.Contains("writes to GitHub are off", AutoReviewPlanner.Blocked(Settings("priya"), false, true));
         Assert.Contains("Claude Code is not installed", AutoReviewPlanner.Blocked(Settings("priya"), true, false));
-        Assert.Contains("Nobody is marked", AutoReviewPlanner.Blocked(Settings(), true, true));
         Assert.Null(AutoReviewPlanner.Blocked(Settings("priya"), true, true));
+        // Nobody marked is fine: the user can still ask for themself.
+        Assert.Null(AutoReviewPlanner.Blocked(Settings(), true, true));
     }
 }

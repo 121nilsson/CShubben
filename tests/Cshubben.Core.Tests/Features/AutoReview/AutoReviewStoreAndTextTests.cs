@@ -81,6 +81,13 @@ public class AutoReviewStoreAndTextTests
     }
 
     [Fact]
+    public void A_review_the_owner_started_themself_says_so()
+    {
+        var body = AutoReviewText.Body("Fine.", 1, "Alex", "alex");
+        Assert.EndsWith("*Automated review by Claude, started by @alex, who has not read it yet.*", body);
+    }
+
+    [Fact]
     public void A_review_without_comments_says_so_and_names_what_claude_did_not_see()
     {
         var body = AutoReviewText.Body("", 0, "priya", "alex", "Claude did not see 2 files (lock files, generated code, binaries or too large).");

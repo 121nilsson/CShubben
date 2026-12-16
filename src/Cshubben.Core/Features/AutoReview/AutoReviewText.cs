@@ -27,9 +27,12 @@ public static class AutoReviewText
         return string.Join("\n\n", parts);
     }
 
+    /// <summary>The last line of a posted review. When the account's owner asked for it themself, it says so in one clause.</summary>
     public static string Footer(string askedBy, string viewer) =>
-        "*Automated review by Claude, asked for by @" + askedBy + ". "
-        + (string.IsNullOrWhiteSpace(viewer) ? "The account's owner has" : "@" + viewer + " has") + " not read it yet.*";
+        !string.IsNullOrWhiteSpace(viewer) && string.Equals(askedBy, viewer, StringComparison.OrdinalIgnoreCase)
+            ? "*Automated review by Claude, started by @" + viewer + ", who has not read it yet.*"
+            : "*Automated review by Claude, asked for by @" + askedBy + ". "
+              + (string.IsNullOrWhiteSpace(viewer) ? "The account's owner has" : "@" + viewer + " has") + " not read it yet.*";
 
     /// <summary>"3 comments for @priya", "no comments for @priya".</summary>
     public static string PostedDetail(int comments, string askedBy) =>
