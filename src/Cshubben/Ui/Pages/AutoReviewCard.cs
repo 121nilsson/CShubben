@@ -33,8 +33,10 @@ static class AutoReviewCard
         var who = favorites.Count == 0
             ? (Element)Kit.Muted("Add a favourite person under People first: only favourites can be marked.")
             : FlexRow(favorites.Select(p =>
-                CheckBox((bool?)auto.Allows(p), _ => Favorites.ToggleAutoReview(p), p)
-                    .MinWidth(0)
+                // Sets what the box shows rather than flipping it, so a click that WinUI reports twice cannot undo itself.
+                // Never shrinks: a long login moves the whole box to the next line instead of wrapping its letters.
+                CheckBox((bool?)auto.Allows(p), v => Favorites.SetAutoReview(p, v), p)
+                    .Flex(shrink: 0)
                     .AutomationName("Let " + p + " ask for automatic reviews")
                     .WithKey(p)).ToArray()) with { Wrap = FlexWrap.Wrap, ColumnGap = 16, RowGap = 4 };
 
@@ -52,8 +54,15 @@ static class AutoReviewCard
             VStack(6, Parts.Label("Who may ask"), who),
             Kit.Muted("Answers only what is asked after you switch this on and mark the person. At most "
                 + auto.MaxPerDay.ToString(CultureInfo.InvariantCulture) + " reviews a day, and only while the app is running. "
-                + "A posted review takes the pull request off your review queue: find it again below or under Notifications.").TextWrapping(),
-            VStack(6, Parts.Label("Recent automatic reviews"), list));
+                + "A posted review takes the pull request off your review queue: find it again below, or under Auto reviews in the sidebar.").TextWrapping(),
+            VStack(6,
+                Grid(
+                    columns: [GridSize.Star(), GridSize.Auto],
+                    rows: [GridSize.Auto],
+                    Parts.Label("Recent automatic reviews").VAlign(VerticalAlignment.Center).Grid(column: 0),
+                    (recent.Count == 0 ? null : Button("Show all", () => AutoReviewParts.OpenLog()).SubtleButton()
+                        .AutomationName("Show all automatic reviews"))?.Grid(column: 1)),
+                list));
     }
 
     /// <param name="running">Set when this is the review being made right now: the row then says the step and shows a ring, not an age.</param>

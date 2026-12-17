@@ -54,6 +54,16 @@ public sealed record AutoReviewSettings
     public AutoReviewSettings WithEnabled(bool enabled, DateTimeOffset now) =>
         enabled == Enabled ? this : this with { Enabled = enabled, Since = enabled ? now : Since };
 
+    /// <summary>
+    /// Marks the person or removes the mark, as <paramref name="allowed"/> says; nothing changes when it already is so. Unlike
+    /// <see cref="Toggle"/> this cannot undo itself when a check box reports the same click twice. A new mark counts from <paramref name="now"/>.
+    /// </summary>
+    public AutoReviewSettings WithPerson(string? login, bool allowed, DateTimeOffset now)
+    {
+        if (FavoritePeople.Normalize(login) is not { } clean || Allows(clean) == allowed) return this;
+        return Toggle(clean, now);
+    }
+
     /// <summary>Marks the person, or removes the mark when they have it. A new mark counts from <paramref name="now"/>.</summary>
     public AutoReviewSettings Toggle(string? login, DateTimeOffset now)
     {

@@ -100,6 +100,16 @@ static class AutoReviewService
         return AutoReviewPlanner.Blocked(settings.AutoReview, true, claude.IsDemo || claude.IsAvailable);
     }
 
+    /// <summary>Why nothing can be posted, with the automatic review settings as shown (the demo's included); null when nothing blocks.</summary>
+    public static string? BlockedNow() => Blocked(AppServices.Current.Settings with { AutoReview = Favorites.AutoReview });
+
+    /// <summary>
+    /// Where the automatic review of one pull request stands, for the review queue and the inspector. A list reads
+    /// <paramref name="records"/> (<see cref="AutoReviewStore.All"/>) and <paramref name="blocked"/> (<see cref="BlockedNow"/>) once for all its rows.
+    /// </summary>
+    public static AutoReviewStatus? StatusOf(PullRequest pr, HubSnapshot snapshot, IReadOnlyList<AutoReviewRecord> records, string? blocked) =>
+        AutoReviewStatusOf.For(pr, snapshot, Favorites.AutoReview, records, Running, blocked, DateTimeOffset.UtcNow, StartedAt);
+
     /// <summary>Call after every successful refresh. Returns at once; the work runs on the thread pool.</summary>
     public static void Tick(HubSnapshot? snapshot, AppSettings settings, bool demo, AppServices services)
     {

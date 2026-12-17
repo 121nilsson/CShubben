@@ -430,6 +430,9 @@ sealed class SettingsPage : Component<PageContext>
     /// <summary>The tab last chosen, so coming back to Settings opens where the user left it (for this run of the app).</summary>
     private static SettingsTab? _lastTab;
 
+    /// <summary>Makes the next visit to Settings open on <paramref name="tab"/> (a "Settings" button on another page).</summary>
+    public static void ShowTab(SettingsTab tab) => _lastTab = tab;
+
     private static Element Row(string label, Element value) =>
         Grid(
             columns: [GridSize.Px(130), GridSize.Star()],

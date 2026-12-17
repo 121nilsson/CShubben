@@ -69,7 +69,7 @@ public static class AutoReviewPlanner
             var askedBy = string.IsNullOrEmpty(info.RequestedBy) ? pr.Author : info.RequestedBy;
             if (!MayAsk(askedBy, viewer, settings, since, at)) continue;
             found.Add(new AutoReviewTrigger(
-                "request:" + pr.Id + ":" + at.UtcTicks.ToString(CultureInfo.InvariantCulture),
+                RequestKey(pr.Id, at),
                 AutoReviewTriggerKind.ReviewRequest, pr.Id, pr.Repo, pr.Number, pr.Title, pr.Url, Spelled(settings, askedBy), at));
         }
 
@@ -120,7 +120,7 @@ public static class AutoReviewPlanner
             .OrderBy(t => t.At)
             .ToList();
 
-        var usedToday = records.Count(r => r.State != AutoReviewState.Skipped && now - r.At < TimeSpan.FromHours(24));
+        var usedToday = UsedToday(records, now);
         var left = Math.Max(0, settings.MaxPerDay - usedToday);
         return perPr.Take(left).ToList();
     }
@@ -135,6 +135,13 @@ public static class AutoReviewPlanner
 
     private static string Spelled(AutoReviewSettings settings, string login) => settings.Find(login)?.Login ?? login;
 
-    private static bool Same(string? a, string? b) =>
+    /// <summary>The key of a review request: one per pull request and moment, so a new request on the same pull request is a new key.</summary>
+    public static string RequestKey(string prId, DateTimeOffset at) => "request:" + prId + ":" + at.UtcTicks.ToString(CultureInfo.InvariantCulture);
+
+    /// <summary>Reviews that count against the daily limit: every try in the last 24 hours that was not skipped.</summary>
+    public static int UsedToday(IReadOnlyList<AutoReviewRecord> records, DateTimeOffset now) =>
+        records.Count(r => r.State != AutoReviewState.Skipped && now - r.At < TimeSpan.FromHours(24));
+
+    internal static bool Same(string? a, string? b) =>
         !string.IsNullOrEmpty(a) && string.Equals(a, b, StringComparison.OrdinalIgnoreCase);
 }

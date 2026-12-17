@@ -212,6 +212,7 @@ sealed class AppRoot : Component
         // The review page uses the full window, so the inspector is hidden while it is open.
         var selected = page == Page.Review ? null : snap.Find(selectedId);
         Inspector.OpenReview = id => { setSelected(id); setPage(Page.Review); };
+        AutoReviewParts.OpenLog = () => setPage(Page.AutoReviews);
         void SetInspectorTab(int t)
         {
             if (t == 2 && snap.Find(selectedId) is { } pr) { setSelected(pr.Id); setPage(Page.Review); }

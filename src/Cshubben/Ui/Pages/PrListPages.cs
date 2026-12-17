@@ -1,5 +1,6 @@
 using Cshubben.Core.Logic;
 using Cshubben.Core.Model;
+using Cshubben.Services;
 using Microsoft.UI.Reactor;
 using Microsoft.UI.Reactor.Core;
 using Microsoft.UI.Reactor.Layout;
@@ -54,9 +55,15 @@ static class PrListPages
         }).ToList();
 
         // "You" is implied in the first section and the team in the second needs a pill; the last section shows where it came from.
-        var badges = all.ToDictionary(x => x.Item.Pr.Id, x => x.Label is null || x.Section == ReviewSection.AskedOfYou
-            ? null
-            : Kit.Pill(x.Label, x.Direct ? Tone.Accent : Tone.Neutral));
+        // Before it: where the automatic review stands, when there is one to speak of (read once for the whole list).
+        var records = AutoReviewService.Store.All();
+        var blocked = AutoReviewService.BlockedNow();
+        var badges = all.ToDictionary(x => x.Item.Pr.Id, x =>
+        {
+            var auto = AutoReviewService.StatusOf(x.Item.Pr, snap, records, blocked) is { InList: true } status ? AutoReviewParts.Pill(status) : null;
+            var source = x.Label is null || x.Section == ReviewSection.AskedOfYou ? null : Kit.Pill(x.Label, x.Direct ? Tone.Accent : Tone.Neutral);
+            return auto is null || source is null ? auto ?? source : HStack(6, auto, source);
+        });
 
         var groups = Enum.GetValues<ReviewSection>()
             .Select(section => Group(ReviewQueue.SectionLabel(section),
