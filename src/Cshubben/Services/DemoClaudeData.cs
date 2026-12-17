@@ -30,6 +30,12 @@ public sealed class DemoClaudeData : IClaudeAssistant
                    "## Likely cause\nIn the real app Claude reads the log line and the code that was deployed.\n\n" +
                    "## Already fixed?\nUnknown in demo mode.\n\n## Suggested fix\n-\n\n## What to check\n- Nothing was sent to Claude in demo mode.";
         }
+        else if (request.SystemPrompt.Contains("You write a review guide", StringComparison.Ordinal))
+        {
+            text = "Written without reading the code (demo mode).\n\n## What this is\n- A service; nothing was read.\n\n## Check in every change\n"
+                + "- Every query filters on the tenant.\n- A message consumer is idempotent.\n\n## Other repositories to check\n- The clients of every changed endpoint.\n\n"
+                + "## Do not flag\n- Style that the formatter fixes.";
+        }
         else if (request.SystemPrompt.Contains("You check the findings of a code review", StringComparison.Ordinal))
         {
             // The second look at the review below: one of its three findings does not hold, so the screenshot shows what that looks like.

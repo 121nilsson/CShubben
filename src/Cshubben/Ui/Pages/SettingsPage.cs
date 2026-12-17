@@ -384,9 +384,11 @@ sealed class SettingsPage : Component<PageContext>
         return ScrollView(Kit.Capped(
             FlexColumn(
                 Kit.PageHeader("Settings", "Connections, repositories and preferences"),
+                AppOptions.OpenGuide is not null ? Component<ReviewGuidesCard, PageContext>(ctx).Margin(0, 0, 0, 12) : null,
                 AppOptions.ReposFirst ? reposCard.Margin(0, 0, 0, 12) : null,
                 AppOptions.PeopleFirst ? peopleCard.Margin(0, 0, 0, 12) : null,
                 AppOptions.PeopleFirst ? AutoReviewCard.Build(settings).Margin(0, 0, 0, 12) : null,
+                AppOptions.PeopleFirst ? Component<ReviewGuidesCard, PageContext>(ctx).Margin(0, 0, 0, 12) : null,
                 githubCard.Margin(0, 0, 0, 12),
                 linearCard.Margin(0, 0, 0, 12),
                 Component<ErrorsSettingsCard, PageContext>(ctx).Margin(0, 0, 0, 12),
@@ -394,6 +396,7 @@ sealed class SettingsPage : Component<PageContext>
                 AppOptions.ReposFirst ? null : reposCard.Margin(0, 0, 0, 12),
                 AppOptions.PeopleFirst ? null : peopleCard.Margin(0, 0, 0, 12),
                 AppOptions.PeopleFirst ? null : AutoReviewCard.Build(settings).Margin(0, 0, 0, 12),
+                AppOptions.PeopleFirst || AppOptions.OpenGuide is not null ? null : Component<ReviewGuidesCard, PageContext>(ctx).Margin(0, 0, 0, 12),
                 Kit.SettingsCard("GitHub writes",
                     "Off by default: merging, reviewing, commenting and re-running jobs are only simulated (dry run) until you turn this on.",
                     ToggleSwitch(settings.AllowGitHubWrites, v => Save(settings with { AllowGitHubWrites = v }), "On", "Off", "Allow writes to GitHub"))

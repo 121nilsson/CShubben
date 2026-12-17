@@ -349,6 +349,31 @@ public class ClaudeRunnerArgumentSafetyTests
     }
 
     [Fact]
+    public void More_folders_are_added_read_only_and_secret_files_are_refused_everywhere()
+    {
+        var code = new ClaudeCodeAccess("c:/repo") { ReadAlso = new[] { "D:\\ibinder" } };
+        var args = ClaudeRunner.BuildArguments(ClaudeRunFiles.At("c:/t/system-prompt.txt"), "sonnet", null, null, code);
+
+        Assert.Equal("D:\\ibinder", args[args.IndexOf("--add-dir") + 1]);
+        var allowed = args[args.IndexOf("--allowedTools") + 1].Split(',');
+        Assert.Contains("Read(//D:/ibinder/**)", allowed);
+        Assert.Contains("Grep(//D:/ibinder/**)", allowed);
+        Assert.Contains("Glob(//D:/ibinder/**)", allowed);
+        Assert.DoesNotContain(allowed, a => a.StartsWith("Bash", StringComparison.Ordinal) || a.StartsWith("Edit", StringComparison.Ordinal));
+        var denied = args[args.IndexOf("--disallowedTools") + 1].Split(',');
+        Assert.Contains("Read(**/.env*)", denied);
+        Assert.Contains("Grep(**/.env*)", denied);
+        Assert.Contains("Read(**/*.pfx)", denied);
+        Assert.Null(ClaudeRunner.UnsafeForLauncher("claude.cmd", args));
+
+        Assert.Equal("//home/me/clones/**", ClaudeCodeAccess.RulePath("/home/me/clones/"));
+        // Without more folders there is no --add-dir, and the secret files are refused in the working directory too.
+        var plain = ClaudeRunner.BuildArguments(ClaudeRunFiles.At("s.txt"), "sonnet", null, null, new ClaudeCodeAccess("c:/repo"));
+        Assert.DoesNotContain("--add-dir", plain);
+        Assert.Contains("--disallowedTools", plain);
+    }
+
+    [Fact]
     public void Lookup_tools_without_a_configuration_file_are_refused()
     {
         Assert.Throws<ArgumentException>(() => ClaudeRunner.BuildArguments(ClaudeRunFiles.At("sys.txt"), "sonnet", null, Lookup));
