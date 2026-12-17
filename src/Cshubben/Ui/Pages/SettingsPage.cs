@@ -17,7 +17,7 @@ using static Microsoft.UI.Reactor.Factories;
 namespace Cshubben.Ui.Pages;
 
 /// <summary>
-/// Settings: one card per area (GitHub, Linear, Claude, Repositories, Notifications, Appearance, Data).
+/// Settings: tabs (Connections, Repositories, Reviews, Errors, Notifications, General, see <see cref="SettingsTabs"/>) with one card per area.
 /// Preferences are saved through <see cref="PageContext.SaveSettings"/> (settings.json); tokens and keys only ever
 /// go to the credential store, never to a file.
 /// </summary>
@@ -52,6 +52,9 @@ sealed class SettingsPage : Component<PageContext>
         var (clonesInput, setClonesInput) = UseState(settings.ClonesFolder);
         var (diagReport, setDiagReport) = UseState<DiagnosticReport?>(null, true);
         var (diagRunning, setDiagRunning) = UseState(false, true);
+        var (tab, setTab) = UseState(_lastTab ?? SettingsTabs.Start(
+            AppOptions.OpenGuide, AppOptions.PeopleFirst, AppOptions.ReposFirst,
+            AppOptions.StartPage == Page.Settings ? AppOptions.StartTab : 0));
 
         UseEffect(() =>
         {
@@ -381,34 +384,51 @@ sealed class SettingsPage : Component<PageContext>
                 : VStack(8, diagReport.Results.Select(DiagRow).ToArray()),
             Kit.Muted("Without a window: run Cshubben.exe --smoke. The report is saved as " + SmokeMode.ReportFileName + " in the data folder."));
 
-        return ScrollView(Kit.Capped(
-            FlexColumn(
-                Kit.PageHeader("Settings", "Connections, repositories and preferences"),
-                AppOptions.OpenGuide is not null ? Component<ReviewGuidesCard, PageContext>(ctx).Margin(0, 0, 0, 12) : null,
-                AppOptions.ReposFirst ? reposCard.Margin(0, 0, 0, 12) : null,
-                AppOptions.PeopleFirst ? peopleCard.Margin(0, 0, 0, 12) : null,
-                AppOptions.PeopleFirst ? AutoReviewCard.Build(settings).Margin(0, 0, 0, 12) : null,
-                AppOptions.PeopleFirst ? Component<ReviewGuidesCard, PageContext>(ctx).Margin(0, 0, 0, 12) : null,
-                githubCard.Margin(0, 0, 0, 12),
-                linearCard.Margin(0, 0, 0, 12),
-                Component<ErrorsSettingsCard, PageContext>(ctx).Margin(0, 0, 0, 12),
-                claudeCard.Margin(0, 0, 0, 12),
-                AppOptions.ReposFirst ? null : reposCard.Margin(0, 0, 0, 12),
-                AppOptions.PeopleFirst ? null : peopleCard.Margin(0, 0, 0, 12),
-                AppOptions.PeopleFirst ? null : AutoReviewCard.Build(settings).Margin(0, 0, 0, 12),
-                AppOptions.PeopleFirst || AppOptions.OpenGuide is not null ? null : Component<ReviewGuidesCard, PageContext>(ctx).Margin(0, 0, 0, 12),
-                Kit.SettingsCard("GitHub writes",
-                    "Off by default: merging, reviewing, commenting and re-running jobs are only simulated (dry run) until you turn this on.",
-                    ToggleSwitch(settings.AllowGitHubWrites, v => Save(settings with { AllowGitHubWrites = v }), "On", "Off", "Allow writes to GitHub"))
-                    .Margin(0, 0, 0, 12),
-                notificationsCard.Margin(0, 0, 0, 12),
-                Component<NotificationsSettingsCard>().Margin(0, 0, 0, 12),
-                appearanceCard.Margin(0, 0, 0, 12),
-                dataCard.Margin(0, 0, 0, 12),
-                diagnosticsCard.Margin(0, 0, 0, 12),
-                AboutCard.Build())
-            .FlexPadding(24, 16), 800));
+        var writesCard = Kit.SettingsCard("GitHub writes",
+            "Off by default: merging, reviewing, commenting and re-running jobs are only simulated (dry run) until you turn this on.",
+            ToggleSwitch(settings.AllowGitHubWrites, v => Save(settings with { AllowGitHubWrites = v }), "On", "Off", "Allow writes to GitHub"));
+
+        // ---- Tabs ----
+        // Only the chosen tab's cards are built into the tree, so a long list (repositories) never pushes the others out of reach.
+        Element[] cards = tab switch
+        {
+            SettingsTab.Connections => [githubCard, linearCard, claudeCard, writesCard],
+            SettingsTab.Repositories => [reposCard],
+            SettingsTab.Reviews => AppOptions.OpenGuide is not null
+                ? [Component<ReviewGuidesCard, PageContext>(ctx), peopleCard, AutoReviewCard.Build(settings)]
+                : [peopleCard, AutoReviewCard.Build(settings), Component<ReviewGuidesCard, PageContext>(ctx)],
+            SettingsTab.Errors => [Component<ErrorsSettingsCard, PageContext>(ctx)],
+            SettingsTab.Notifications => [notificationsCard, Component<NotificationsSettingsCard>()],
+            _ => [appearanceCard, dataCard, diagnosticsCard, AboutCard.Build()],
+        };
+
+        void SelectTab(int index)
+        {
+            var next = SettingsTabs.At(index);
+            _lastTab = next;
+            setTab(next);
+        }
+
+        var tabBar = SelectorBar(
+            [.. SettingsTabs.All.Select(t => SelectorBarItem(SettingsTabs.Label(t)))],
+            SettingsTabs.IndexOf(tab),
+            SelectTab).AutomationName("Settings sections");
+
+        // The header and the tabs stay put; only the chosen tab scrolls, and it starts at the top when the tab changes.
+        return FlexColumn(
+            Kit.Capped(
+                VStack(0,
+                    Kit.PageHeader("Settings", "Connections, repositories and preferences").Margin(0, 0, 0, 8),
+                    tabBar).Margin(24, 16, 24, 4), 800).Flex(shrink: 0),
+            ScrollView(Kit.Capped(
+                (FlexColumn(cards.Select((c, i) => c.WithKey(tab + "-" + i.ToString(CultureInfo.InvariantCulture))).ToArray()) with { RowGap = 12 })
+                    .FlexPadding(24, 12), 800))
+                .WithKey("settings-" + tab)
+                .Flex(grow: 1, basis: 0));
     }
+
+    /// <summary>The tab last chosen, so coming back to Settings opens where the user left it (for this run of the app).</summary>
+    private static SettingsTab? _lastTab;
 
     private static Element Row(string label, Element value) =>
         Grid(

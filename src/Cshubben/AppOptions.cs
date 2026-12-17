@@ -31,10 +31,10 @@ public static class AppOptions
     /// <summary>Set by <c>--findings</c>: the review page starts the Claude review at once (screenshots).</summary>
     public static bool OpenFindings { get; private set; }
 
-    /// <summary>Set by <c>--repos</c>: the Settings page shows the repository list first (screenshots).</summary>
+    /// <summary>Set by <c>--repos</c>: the Settings page opens on the Repositories tab (screenshots).</summary>
     public static bool ReposFirst { get; private set; }
 
-    /// <summary>Set by <c>--people</c>: the Settings page shows the People and Automatic reviews cards first (screenshots).</summary>
+    /// <summary>Set by <c>--people</c>: the Settings page opens on the Reviews tab, People and Automatic reviews first (screenshots).</summary>
     public static bool PeopleFirst { get; private set; }
 
     /// <summary>Set by <c>--guide acme/api</c>: the Settings page opens that review guide and shows the base review prompt (screenshots).</summary>

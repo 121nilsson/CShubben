@@ -26,7 +26,7 @@ public static class AutoReviewPlanner
     {
         ArgumentNullException.ThrowIfNull(settings);
         if (!settings.Enabled) return null;
-        if (!writesAllowed) return "Nothing is posted while writes to GitHub are off. Turn on \"Allow writes to GitHub\" below.";
+        if (!writesAllowed) return "Nothing is posted while writes to GitHub are off. Turn on \"Allow writes to GitHub\" under Settings > Connections.";
         if (!claudeAvailable) return "Claude Code is not installed, so no review can be made. Install it and sign in (claude auth login).";
         // Nobody being marked is not a problem: the user can still ask for themself.
         return null;
