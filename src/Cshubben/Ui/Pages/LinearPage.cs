@@ -58,6 +58,10 @@ sealed class LinearView : Component<LinearProps>
 {
     private const int DoneShown = 5;
 
+    // Room for two labels and for two pull request chips; the same in every group so the columns align.
+    private const double LabelsWidth = 300;
+    private const double ChipsWidth = 196;
+
     public override Element Render()
     {
         var snap = Props.Snap;
@@ -339,12 +343,13 @@ sealed class LinearView : Component<LinearProps>
             : (Element)Kit.Muted(l).VAlign(VerticalAlignment.Center)).ToArray();
 
         var left = Grid(
-            columns: [GridSize.Px(28), GridSize.Px(76), GridSize.Star(), GridSize.Auto, GridSize.Px(44)],
+            // Fixed widths after the title so labels, age and chips line up in every group, whatever each row holds.
+            columns: [GridSize.Px(28), GridSize.Px(76), GridSize.Star(), GridSize.Px(LabelsWidth), GridSize.Px(44)],
             rows: [GridSize.Auto],
             PriorityIcon(issue.Priority).VAlign(VerticalAlignment.Center).Grid(column: 0),
             Kit.Muted(issue.Identifier).VAlign(VerticalAlignment.Center).Grid(column: 1),
             title.Grid(column: 2),
-            (FlexRow(labels) with { ColumnGap = 12 }).VAlign(VerticalAlignment.Center).Margin(8, 0, 12, 0).Grid(column: 3),
+            (FlexRow(labels) with { ColumnGap = 12 }).HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Center).Margin(12, 0, 8, 0).Grid(column: 3),
             Kit.Muted(Age.Format(issue.CompletedAt ?? issue.UpdatedAt, now)).HAlign(HorizontalAlignment.Right).VAlign(VerticalAlignment.Center).Grid(column: 4));
 
         var chips = new List<Element>();
@@ -386,10 +391,11 @@ sealed class LinearView : Component<LinearProps>
             .AutomationName(issue.Identifier + " " + issue.Title);
 
         return Border(Grid(
-                columns: [GridSize.Star(), GridSize.Auto],
+                columns: [GridSize.Star(), GridSize.Px(ChipsWidth)],
                 rows: [GridSize.Auto],
                 button.Grid(column: 0),
-                (FlexRow(chips.ToArray()) with { ColumnGap = 2 }).VAlign(VerticalAlignment.Center).MinWidth(96).Margin(4, 0, 4, 0).Grid(column: 1)))
+                (FlexRow(chips.ToArray()) with { ColumnGap = 2, Wrap = FlexWrap.Wrap })
+                    .HAlign(HorizontalAlignment.Left).VAlign(VerticalAlignment.Center).Margin(4, 0, 4, 0).Grid(column: 1)))
             .Selected(selected)
             .CornerRadius(6)
             .WithKey(issue.Id);
