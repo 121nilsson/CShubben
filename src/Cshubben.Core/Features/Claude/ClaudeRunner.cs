@@ -50,6 +50,35 @@ public sealed record ClaudeCodeAccess(string Directory, int MaxTurns = ClaudeCod
     /// (checked: with it Claude read C:/Windows/win.ini; with these rules it is refused in dontAsk mode, for Read, Grep and Glob alike).
     /// </summary>
     public static readonly IReadOnlyList<string> AllowRules = new[] { "Read(/**)", "Grep(/**)", "Glob(/**)" };
+
+    /// <summary>
+    /// Files that are refused even inside a folder Claude may read: the user's local clones hold files with secrets that are not in git, and
+    /// what Claude reads can end up in a review posted on GitHub. Deny rules win over allow rules (checked with Claude Code 2.1.332: a .env
+    /// in an added folder was refused, its neighbour was read).
+    /// </summary>
+    public static readonly IReadOnlyList<string> SecretFilePatterns = new[]
+    {
+        "**/.env*", "**/*.pfx", "**/*.p12", "**/*.pem", "**/*.key", "**/*.snk", "**/secrets.json", "**/*.secrets.json",
+        "**/appsettings.*.local.json", "**/local.settings.json", "**/*.publishsettings", "**/.npmrc", "**/.git/**",
+    };
+
+    /// <summary>More folders Claude may read with the same tools, besides <see cref="Directory"/>: for a review, the user's other local clones.</summary>
+    public IReadOnlyList<string> ReadAlso { get; init; } = Array.Empty<string>();
+
+    /// <summary>"//D:/ibinder/**": a permission rule path for an absolute folder (forward slashes, two leading slashes for "from the root").</summary>
+    public static string RulePath(string folder)
+    {
+        var path = folder.Replace('\\', '/').TrimEnd('/');
+        return "/" + (path.StartsWith('/') ? path : "/" + path) + "/**";
+    }
+
+    /// <summary>The allow rules for <see cref="ReadAlso"/>.</summary>
+    public IEnumerable<string> ReadAlsoRules() =>
+        ReadAlso.SelectMany(folder => Tools.Select(tool => tool + "(" + RulePath(folder) + ")"));
+
+    /// <summary>The deny rules: every tool, every secret file pattern.</summary>
+    public static IEnumerable<string> DenyRules() =>
+        SecretFilePatterns.SelectMany(pattern => Tools.Select(tool => tool + "(" + pattern + ")"));
 }
 
 public sealed record ClaudeRequest(string SystemPrompt, string UserPrompt)
@@ -408,7 +437,8 @@ public sealed class ClaudeRunner
         if (tools is not null || code is not null)
         {
             // Only what is named here may run: dontAsk refuses everything else instead of asking nobody.
-            var allowed = (tools?.AllowedTools ?? Array.Empty<string>()).Concat(code is null ? Array.Empty<string>() : ClaudeCodeAccess.AllowRules);
+            var allowed = (tools?.AllowedTools ?? Array.Empty<string>())
+                .Concat(code is null ? Array.Empty<string>() : ClaudeCodeAccess.AllowRules.Concat(code.ReadAlsoRules()));
             args.Add("--allowedTools");
             args.Add(string.Join(",", allowed));
             args.Add("--max-turns");
@@ -421,6 +451,14 @@ public sealed class ClaudeRunner
             args.Add("dontAsk");
             args.Add("--max-budget-usd");
             args.Add(code.MaxBudgetUsd.ToString("0.00", System.Globalization.CultureInfo.InvariantCulture));
+            foreach (var folder in code.ReadAlso)
+            {
+                args.Add("--add-dir");
+                args.Add(folder);
+            }
+
+            args.Add("--disallowedTools");
+            args.Add(string.Join(",", ClaudeCodeAccess.DenyRules()));
         }
 
         if (tools is not null)

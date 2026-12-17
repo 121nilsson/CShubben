@@ -37,6 +37,9 @@ public static class AppOptions
     /// <summary>Set by <c>--people</c>: the Settings page shows the People and Automatic reviews cards first (screenshots).</summary>
     public static bool PeopleFirst { get; private set; }
 
+    /// <summary>Set by <c>--guide acme/api</c>: the Settings page opens that review guide and shows the base review prompt (screenshots).</summary>
+    public static string? OpenGuide { get; private set; }
+
     /// <summary>Set by <c>--palette [query]</c>: start with the command palette open (used for screenshots).</summary>
     public static string? PaletteQuery { get; private set; }
 
@@ -94,6 +97,9 @@ public static class AppOptions
                     break;
                 case "--people":
                     PeopleFirst = true;
+                    break;
+                case "--guide" when next is not null:
+                    OpenGuide = next;
                     break;
                 case "--palette":
                     PaletteQuery = next is not null && !next.StartsWith("--", StringComparison.Ordinal) ? next : "";

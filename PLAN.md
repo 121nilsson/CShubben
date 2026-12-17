@@ -46,6 +46,17 @@ Drift, spike and Linear items come from what `BackgroundWatch` last saw (`WatchS
 shown at the next refresh); the demo shows a sample. Pure ranking, covered by tests. **Later** on a row hides it until tomorrow 08:00 local (`QueueSnoozeStore`, `queue-snoozes.json`; it comes back by itself or from "Show" under the list; memory only in the demo). The Claude briefing gets the non-PR items (main red, failed deploy, spike, Linear) as an "Outside pull requests" section (`NeedsYouBriefing`), so a spike can lead the briefing. The sidebar badge on Overview is the number of rows in this queue (snoozed ones left out), red when something in it is broken for others (`PageRegistry.OverviewBadge`). Not built: snoozing for a chosen time.
 
 ### Favourite people (`Features/Settings/FavoritePeople.cs`, `Services/Favorites.cs`, `Ui/Avatars.cs`)`AppSettings.FavoritePeople` holds GitHub logins (validated, case-insensitive, sorted, at most 60). Their avatar gets a thick accent ring everywhere an avatar is shown (review queue, My PRs, feed, inspector) and a ★ before their name in the PR rows. Add them in Settings, People (a login or a github.com address), or press the star next to the author in the inspector. The demo favours two reviewers so the screenshots show it. Not built: sorting favourites first, a notification only for favourites, a favourites filter.
+### Review guides (`Features/Review/ReviewGuides.cs`, `Services/ReviewGuides.cs`, `Ui/Pages/ReviewGuidesCard.cs`)
+The user's own notes per organisation ("acme") or repository ("acme/api"), kept in `review-guides.json` in the data folder (not in the repository,
+so a pull request's author cannot change them). Every Claude review of that code, automatic ones too, gets the organisation's guide and then the
+repository's in the system prompt (`<review_guide>`), and so does the second look; a point from a guide becomes a finding only when the diff breaks it.
+Settings, Review guides: add a scope, write the guide (Markdown, at most 12 000 characters, empty removes it), or **Draft with Claude**: Claude reads the
+local clones (Read, Grep, Glob; 40 steps, $2) and proposes a guide in four sections (what this is, check in every change, other repositories to check, do
+not flag) that the user edits before Save. The card also shows the **base review prompt**, read-only.
+**Other repositories**: a review with code may also read every repository in the clones folder (`ClaudeCodeAccess.ReadAlso`: `--add-dir` plus allow
+rules for that folder), told they are local copies that can be behind. Secret files (`.env*`, `*.pfx`, `*.pem`, `secrets.json`, `.git/**` …) are refused
+by deny rules in every folder Claude may read (checked with Claude Code 2.1.332). Not built: guides shared with the team, a guide per path in a repository.
+
 ### Automatic reviews (`Features/AutoReview`, `Composition/AutoReviewPlanner.cs`, `Services/AutoReviewService.cs`, `Ui/Pages/AutoReviewCard.cs`)
 A favourite who is also **marked** (Settings, Automatic reviews, or ✦ next to the author in the inspector) can get a Claude review without the user pressing anything.
 Off by default (`AppSettings.AutoReview`); needs "Allow writes to GitHub" and Claude Code, and runs only while the app runs (once per refresh, one review at a time).

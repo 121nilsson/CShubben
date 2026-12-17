@@ -97,6 +97,15 @@ static class ClaudeReviewRun
                 basis = session.Context.Describe();
             }
 
+            // The user's own guide for this repository and its organisation: in the system prompt, because it is theirs, not the author's.
+            var guide = ReviewGuideText.Section(ReviewGuides.Store.For(input.Repo));
+            if (guide.Length > 0)
+            {
+                pair = pair with { SystemPrompt = pair.SystemPrompt + "\n\n" + guide };
+                var guideNote = "your review guide for " + string.Join(" and ", ReviewGuides.Store.For(input.Repo).Select(g => g.Scope));
+                basis = basis.Length == 0 ? guideNote : basis.TrimEnd('.') + "; " + guideNote;
+            }
+
             // The task again, after all the data.
             pair = pair with { UserPrompt = pair.UserPrompt + "\n\n" + FindingsPrompts.Closing };
 
@@ -108,7 +117,8 @@ static class ClaudeReviewRun
                 {
                     checkout = await CodeCheckout.OpenAsync(input.ClonesFolder, input.Repo, input.HeadSha, _ => { }, cancellationToken, CodeWorktree.PullRef(input.Number));
                     var codeNote = "the code of " + input.Repo + " at the head " + checkout.Sha[..7] + " (Read, Grep and Glob in a temporary checkout; at most "
-                        + ClaudeCodeAccess.DefaultMaxTurns + " steps and $" + ClaudeCodeAccess.DefaultBudgetUsd.ToString("0.00", CultureInfo.InvariantCulture) + ")";
+                        + ClaudeCodeAccess.DefaultMaxTurns + " steps and $" + ClaudeCodeAccess.DefaultBudgetUsd.ToString("0.00", CultureInfo.InvariantCulture) + ")"
+                        + (ReviewGuides.ClonesToRead(input.ClonesFolder) is null ? "" : " and your local clones of the other repositories");
                     basis = basis.Length == 0 ? codeNote : basis.TrimEnd('.') + "; " + codeNote;
                     readCode = true;
                 }
@@ -137,7 +147,9 @@ static class ClaudeReviewRun
 
             // The second look: a run that did not write the findings tries to show that each one is wrong.
             var checking = FindingCheckPrompts.Build(result.Verified, input.Files, input.Audience);
-            var checkPair = new PromptPair(checking.SystemPrompt, checking.UserPrompt + "\n" + FindingCheckPrompts.Closing);
+            var checkPair = new PromptPair(
+                checking.SystemPrompt + (guide.Length > 0 ? "\n\n" + guide : ""),
+                checking.UserPrompt + "\n" + FindingCheckPrompts.Closing);
             secondLookStarted?.Invoke();
             var (second, _) = await AskAsync(claude, input, checkPair, CheckTimeout, session, checkout, cancellationToken);
             if (second.Success && FindingCheckParser.TryParse(second.Text) is { } checks)
@@ -199,10 +211,13 @@ static class ClaudeReviewRun
 
         if (checkout is not null)
         {
+            // The other local clones too, so a change to a contract can be checked against the repositories that use it.
+            var clones = ReviewGuides.ClonesToRead(input.ClonesFolder);
             request = request with
             {
-                SystemPrompt = request.SystemPrompt + "\n\n" + CodeWorktree.ReviewPromptRules(input.Repo, checkout.Sha, ClaudeCodeAccess.DefaultMaxTurns),
-                Code = new ClaudeCodeAccess(checkout.Folder),
+                SystemPrompt = request.SystemPrompt + "\n\n" + CodeWorktree.ReviewPromptRules(input.Repo, checkout.Sha, ClaudeCodeAccess.DefaultMaxTurns)
+                    + (clones is null ? "" : " " + ReviewGuideText.OtherRepositories(clones)),
+                Code = new ClaudeCodeAccess(checkout.Folder) { ReadAlso = clones is null ? Array.Empty<string>() : new[] { clones } },
             };
         }
 
