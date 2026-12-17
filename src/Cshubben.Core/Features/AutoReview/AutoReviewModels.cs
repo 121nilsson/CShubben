@@ -7,6 +7,9 @@ public enum AutoReviewTriggerKind
 
     /// <summary>A comment mentions the viewer and asks for a review.</summary>
     Comment,
+
+    /// <summary>The viewer pressed "Auto-review now" in the app. Needs neither the switch nor a marked person: the press is the request.</summary>
+    Manual,
 }
 
 /// <summary>One request for an automatic review that passed every rule and has not been answered.</summary>

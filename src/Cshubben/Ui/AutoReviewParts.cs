@@ -1,3 +1,4 @@
+using Cshubben.Core.Composition;
 using Cshubben.Core.Features.AutoReview;
 using Cshubben.Core.Logic;
 using Cshubben.Core.Model;
@@ -23,23 +24,24 @@ static class AutoReviewParts
         Kit.Pill(status.Short, status.Tone).ToolTip(status.Sentence).AutomationName(status.Short + ". " + status.Sentence);
 
     /// <summary>
-    /// The inspector's card: what is happening with the automatic review of this pull request and what the user can do about it. Null when
-    /// there is nothing to say (nobody asked personally, the viewer's own pull request).
+    /// The inspector's card: what is happening with the automatic review of this pull request, what the user can do about it, and
+    /// "Auto-review now". Null only on the viewer's own pull request when there is nothing to say about it.
     /// </summary>
     public static Element? InspectorCard(PullRequest pr, HubSnapshot snap)
     {
         var status = AutoReviewService.StatusOf(pr, snap, AutoReviewService.Store.All(), AutoReviewService.BlockedNow());
-        if (status is null) return null;
+        var nowLabel = AutoReviewStatusOf.NowLabel(status, pr, snap.Viewer);
+        if (status is null && nowLabel is null) return null;
 
-        var sentence = status.Sentence;
+        var sentence = status?.Sentence ?? "Nobody has asked for an automatic review of this pull request. You can ask for one yourself.";
         Element? action = null;
-        if (status.Kind == AutoReviewStatusKind.NotMarked && status.AskedBy is { } who)
+        if (status is { Kind: AutoReviewStatusKind.NotMarked, AskedBy: { } who })
         {
             // Only a favourite can be marked; a stranger's request says how to get there instead of offering a button that cannot work.
             if (Favorites.IsFavorite(who))
             {
                 action = Button("Let @" + who + " ask for automatic reviews", () => Favorites.SetAutoReview(who, true))
-                    .AutomationName("Let " + who + " ask for automatic reviews");
+                    .SubtleButton().AutomationName("Let " + who + " ask for automatic reviews");
             }
             else
             {
@@ -48,16 +50,55 @@ static class AutoReviewParts
         }
 
         var log = Button("All automatic reviews", () => OpenLog()).SubtleButton().AutomationName("Open the log of automatic reviews");
-        var record = status.Record;
+        var record = status?.Record;
         var onGitHub = record is { State: AutoReviewState.Posted, Url.Length: > 0 }
             ? Button("Open on GitHub", () => Shell.OpenUrl(record.Url)).SubtleButton()
             : null;
 
         return Card(VStack(8,
-            HStack(8, Kit.Muted("AUTOMATIC REVIEW").VAlign(VerticalAlignment.Center), Pill(status)),
+            HStack(8, Kit.Muted("AUTOMATIC REVIEW").VAlign(VerticalAlignment.Center), status is null ? null : Pill(status)),
             Kit.Muted(sentence).TextWrapping(),
-            // Subtle buttons carry their own padding: pulled left so their text lines up with the sentence, unless a real button leads.
-            (FlexRow(action, onGitHub, log) with { Wrap = Microsoft.UI.Reactor.Layout.FlexWrap.Wrap, ColumnGap = 4, RowGap = 4 })
-                .Margin(action is null ? -11 : 0, 0, 0, 0)));
+            nowLabel is null ? null : Component<AutoReviewNowButton, AutoReviewNowProps>(new AutoReviewNowProps(pr, nowLabel)).WithKey("auto-now-" + pr.Id),
+            // Subtle buttons carry their own padding: pulled left so their text lines up with the sentence.
+            (FlexRow(action, onGitHub, log) with { Wrap = Microsoft.UI.Reactor.Layout.FlexWrap.Wrap, ColumnGap = 4, RowGap = 4 }).Margin(-11, 0, 0, 0)));
+    }
+}
+
+sealed record AutoReviewNowProps(PullRequest Pr, string Label);
+
+/// <summary>
+/// "Auto-review now", in two steps: the first press says what will happen (a review posted from the user's account that they have not read),
+/// the second queues it. Says why when it cannot be done (writes to GitHub off, Claude Code missing, demo data).
+/// </summary>
+sealed class AutoReviewNowButton : Component<AutoReviewNowProps>
+{
+    public override Element Render()
+    {
+        var (confirming, setConfirming) = UseState(false, true);
+        var (problem, setProblem) = UseState<string?>(null, true);
+        var pr = Props.Pr;
+
+        if (!confirming)
+        {
+            return VStack(6,
+                Button("✦ " + Props.Label, () => { setProblem(null); setConfirming(true); })
+                    .ToolTip("Claude reviews this pull request now and posts the result as a comment review in your name.")
+                    .AutomationName(Props.Label),
+                problem is null ? null : Kit.Muted(problem).Foreground(Kit.Fg(Tone.Warning)).TextWrapping());
+        }
+
+        return Border(VStack(8,
+                BodyStrong("Post Claude's review in your name?"),
+                Kit.Muted("Claude reviews " + pr.Repo + " #" + pr.Number + " now and posts what it finds as a comment review from your account, "
+                    + "marked as automatic and as not read by you. It never approves or requests changes.").TextWrapping(),
+                HStack(8,
+                    Button("Review and post", () =>
+                    {
+                        var why = AutoReviewService.RequestNow(pr);
+                        setConfirming(false);
+                        setProblem(why);
+                    }).AccentButton().AutomationName("Review with Claude and post in my name"),
+                    Button("Cancel", () => setConfirming(false)))))
+            .Background(Kit.Bg(Tone.Accent)).CornerRadius(8).Padding(12);
     }
 }

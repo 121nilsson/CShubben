@@ -97,6 +97,10 @@ Off by default (`AppSettings.AutoReview`); needs "Allow writes to GitHub" and Cl
   removed: it looked like "review this now" but changed who may ask.
 - **Log** (`Page.AutoReviews`, "Auto reviews" in the sidebar, `AutoReviewLog`): every record by local day, the running one on top, a 7-day summary, the full
   reason when a review was not posted, the commit it read, and buttons to the pull request in the app and on GitHub. Listed once the feature is on or there is a record.
+- **Auto-review now** (`AutoReviewTriggerKind.Manual`, `AutoReviewService.RequestNow`, `AutoReviewNowButton`): a button in the inspector's card on any pull
+  request that is not the user's own, in two steps (what will be posted in their name, then "Review and post"). The press is the request: it needs writes to
+  GitHub and Claude Code, not the switch or a marked person, and not the daily limit. It is queued in memory, goes before planned reviews and starts at once
+  when no other review runs; the queue and the card show it as queued until then. After a review the button reads "Auto-review again".
 Not built: mentions in the description or in inline review comments, a custom word list, choosing the daily limit in the UI (it is in settings.json), a way to
 clear the list. Not verified with a real account: the mention search (`mentions:` with a time, `actor` on the request event), the posted review, cost per review,
 and how a prompt injection in a stranger's diff (a favourite can ask on anyone's pull request) shows in the posted summary.

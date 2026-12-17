@@ -16,6 +16,7 @@ public static class AutoReviewStatusOf
     /// <param name="running">The review being made right now, if any.</param>
     /// <param name="blocked">Why nothing can be posted (<see cref="AutoReviewPlanner.Blocked"/>), or null.</param>
     /// <param name="fallbackSince">As for <see cref="AutoReviewPlanner.Plan"/>.</param>
+    /// <param name="requested">The "Auto-review now" press waiting for this pull request, if any (<see cref="AutoReviewTriggerKind.Manual"/>).</param>
     /// <returns>Null when there is nothing to say: no personal review request and no record, the viewer's own pull request, a bot.</returns>
     public static AutoReviewStatus? For(
         PullRequest pr,
@@ -25,7 +26,8 @@ public static class AutoReviewStatusOf
         AutoReviewProgress? running,
         string? blocked,
         DateTimeOffset now,
-        DateTimeOffset fallbackSince)
+        DateTimeOffset fallbackSince,
+        AutoReviewTrigger? requested = null)
     {
         ArgumentNullException.ThrowIfNull(pr);
         ArgumentNullException.ThrowIfNull(snapshot);
@@ -36,6 +38,16 @@ public static class AutoReviewStatusOf
         {
             return new AutoReviewStatus(AutoReviewStatusKind.Running, "Claude reviewing",
                 AutoReviewText.RunningSentence(running, now), Tone.Accent, running.AskedBy, true);
+        }
+
+        // The user pressed "Auto-review now": that is the news until it starts, whatever the rules for requests say.
+        if (requested is not null && requested.PrId == pr.Id)
+        {
+            return blocked is not null
+                ? new AutoReviewStatus(AutoReviewStatusKind.Blocked, "Auto-review blocked", blocked, Tone.Warning, requested.AskedBy, true)
+                : new AutoReviewStatus(AutoReviewStatusKind.Queued, "Auto-review queued",
+                    "You asked for it " + Ago(requested.At, now) + ". Claude reviews it next and posts the result in your name, marked as automatic.",
+                    Tone.Accent, requested.AskedBy, true);
         }
 
         snapshot.ReviewInfos.TryGetValue(pr.Id, out var info);
@@ -119,6 +131,22 @@ public static class AutoReviewStatusOf
     /// <summary>The text as a sentence: a full stop added unless it already ends in one.</summary>
     private static string Stop(string text) =>
         text.Length == 0 || text[^1] is '.' or '!' or '?' or '…' ? text : text + ".";
+
+    /// <summary>
+    /// The label of the "Auto-review now" button, or null when it is not offered: on the viewer's own pull request, and while a review of it
+    /// is running, queued or about to be tried again (pressing would add nothing). After a review it reads "Auto-review again".
+    /// </summary>
+    public static string? NowLabel(AutoReviewStatus? status, PullRequest pr, string? viewer)
+    {
+        ArgumentNullException.ThrowIfNull(pr);
+        if (string.IsNullOrWhiteSpace(viewer) || AutoReviewPlanner.Same(pr.Author, viewer)) return null;
+        return status?.Kind switch
+        {
+            AutoReviewStatusKind.Running or AutoReviewStatusKind.Queued or AutoReviewStatusKind.Retrying => null,
+            AutoReviewStatusKind.Posted or AutoReviewStatusKind.Failed or AutoReviewStatusKind.CutShort or AutoReviewStatusKind.Skipped => "Auto-review again",
+            _ => "Auto-review now",
+        };
+    }
 
     /// <summary>"just now", "5 min ago", "2 d ago".</summary>
     public static string Ago(DateTimeOffset then, DateTimeOffset now) =>

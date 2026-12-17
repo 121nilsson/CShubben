@@ -138,6 +138,9 @@ public static class AutoReviewPlanner
     /// <summary>The key of a review request: one per pull request and moment, so a new request on the same pull request is a new key.</summary>
     public static string RequestKey(string prId, DateTimeOffset at) => "request:" + prId + ":" + at.UtcTicks.ToString(CultureInfo.InvariantCulture);
 
+    /// <summary>The key of an "Auto-review now" press: every press is its own request.</summary>
+    public static string ManualKey(string prId, DateTimeOffset at) => "manual:" + prId + ":" + at.UtcTicks.ToString(CultureInfo.InvariantCulture);
+
     /// <summary>Reviews that count against the daily limit: every try in the last 24 hours that was not skipped.</summary>
     public static int UsedToday(IReadOnlyList<AutoReviewRecord> records, DateTimeOffset now) =>
         records.Count(r => r.State != AutoReviewState.Skipped && now - r.At < TimeSpan.FromHours(24));

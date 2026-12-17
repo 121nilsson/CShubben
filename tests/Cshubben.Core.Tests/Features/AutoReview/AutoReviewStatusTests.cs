@@ -32,8 +32,8 @@ public class AutoReviewStatusTests
 
     private static AutoReviewStatus? Status(
         PullRequest pr, HubSnapshot snapshot, AutoReviewSettings settings, IReadOnlyList<AutoReviewRecord>? records = null,
-        AutoReviewProgress? running = null, string? blocked = null) =>
-        AutoReviewStatusOf.For(pr, snapshot, settings, records ?? NoRecords, running, blocked, Now, Now.AddMinutes(-5));
+        AutoReviewProgress? running = null, string? blocked = null, AutoReviewTrigger? requested = null) =>
+        AutoReviewStatusOf.For(pr, snapshot, settings, records ?? NoRecords, running, blocked, Now, Now.AddMinutes(-5), requested);
 
     private static AutoReviewTrigger Trigger(PullRequest pr, DateTimeOffset at) =>
         new(AutoReviewPlanner.RequestKey(pr.Id, at), AutoReviewTriggerKind.ReviewRequest, pr.Id, pr.Repo, pr.Number, pr.Title, pr.Url, "priya", at);
@@ -171,5 +171,40 @@ public class AutoReviewStatusTests
         Assert.Null(Status(own, Snapshot(own, Now.AddHours(-1)), Settings("priya")));
         var bot = Pr(author: "renovate[bot]");
         Assert.Null(Status(bot, Snapshot(bot, Now.AddHours(-1)), Settings("priya")));
+    }
+
+    private static AutoReviewTrigger Pressed(PullRequest pr, DateTimeOffset at) =>
+        new(AutoReviewPlanner.ManualKey(pr.Id, at), AutoReviewTriggerKind.Manual, pr.Id, pr.Repo, pr.Number, pr.Title, pr.Url, "alex", at);
+
+    [Fact]
+    public void A_press_on_auto_review_now_is_queued_whatever_the_rules_for_requests_say()
+    {
+        // Feature off, nobody marked, a draft that nobody asked about personally: the press still counts.
+        var pr = Pr(draft: true);
+        var status = Status(pr, Snapshot(pr, null), Settings() with { Enabled = false }, requested: Pressed(pr, Now.AddMinutes(-2)))!;
+        Assert.Equal(AutoReviewStatusKind.Queued, status.Kind);
+        Assert.Contains("You asked for it 2 min ago", status.Sentence);
+
+        var blocked = Status(pr, Snapshot(pr, null), Settings(), requested: Pressed(pr, Now), blocked: "Writes are off.")!;
+        Assert.Equal(AutoReviewStatusKind.Blocked, blocked.Kind);
+
+        // A press on another pull request says nothing about this one.
+        Assert.Null(Status(pr, Snapshot(pr, null), Settings(), requested: Pressed(Pr("b"), Now)));
+    }
+
+    [Fact]
+    public void The_button_is_offered_when_pressing_would_add_something()
+    {
+        var pr = Pr();
+        var snapshot = Snapshot(pr, Now.AddHours(-1));
+        Assert.Equal("Auto-review now", AutoReviewStatusOf.NowLabel(null, pr, "alex"));
+        Assert.Equal("Auto-review now", AutoReviewStatusOf.NowLabel(Status(pr, snapshot, Settings("jonas")), pr, "alex"));
+        Assert.Null(AutoReviewStatusOf.NowLabel(Status(pr, snapshot, Settings("priya")), pr, "alex"));
+
+        var posted = AutoReviewRecord.Start(Trigger(pr, Now.AddHours(-1)), Now.AddMinutes(-30)) with { State = AutoReviewState.Posted };
+        Assert.Equal("Auto-review again", AutoReviewStatusOf.NowLabel(Status(pr, snapshot, Settings("priya"), new[] { posted }), pr, "alex"));
+
+        Assert.Null(AutoReviewStatusOf.NowLabel(null, Pr(author: "Alex"), "alex"));
+        Assert.Null(AutoReviewStatusOf.NowLabel(null, pr, ""));
     }
 }
