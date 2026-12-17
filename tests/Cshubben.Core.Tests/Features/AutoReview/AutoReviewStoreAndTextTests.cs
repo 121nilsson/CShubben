@@ -75,8 +75,7 @@ public class AutoReviewStoreAndTextTests
     public void The_review_says_it_is_automatic_who_asked_and_that_it_is_unread()
     {
         var body = AutoReviewText.Body("Adds a retry with backoff. The main risk is the unbounded loop.", 3, "priya", "alex");
-        Assert.StartsWith("Adds a retry with backoff.", body);
-        Assert.DoesNotContain(AutoReviewText.NothingFound, body);
+        Assert.StartsWith("**Review done: 3 comments on the diff.**\n\nAdds a retry with backoff.", body);
         Assert.EndsWith("*Automated review by Claude, asked for by @priya. @alex has not read it yet.*", body);
     }
 
@@ -91,16 +90,25 @@ public class AutoReviewStoreAndTextTests
     public void A_review_without_comments_says_so_and_names_what_claude_did_not_see()
     {
         var body = AutoReviewText.Body("", 0, "priya", "alex", "Claude did not see 2 files (lock files, generated code, binaries or too large).");
-        Assert.StartsWith(AutoReviewText.NothingFound, body);
+        Assert.StartsWith("**Review done: no comments on the diff.**", body);
         Assert.Contains("Claude did not see 2 files", body);
         Assert.Contains("Automated review by Claude", body);
+    }
+
+    [Fact]
+    public void The_first_line_says_the_review_is_done_and_how_many_comments_it_has()
+    {
+        Assert.Equal("**Review done: 1 comment on the diff.**", AutoReviewText.Headline(1, 0));
+        Assert.Equal("**Review done: 4 comments on the diff.**", AutoReviewText.Headline(4, 0));
+        Assert.StartsWith("**Review done: no comments on the diff.**", AutoReviewText.Headline(0, 0));
+        Assert.StartsWith("**Review done: 2 comments, written below", AutoReviewText.Headline(0, 2));
     }
 
     [Fact]
     public void Comments_github_would_not_place_are_written_into_the_review()
     {
         var body = AutoReviewText.Body("Summary.", 0, "priya", "alex", null, new[] { "**Bug: Off by one**\n\nThe loop skips the last item.\n\n`src/A.cs:12`", " " });
-        Assert.DoesNotContain(AutoReviewText.NothingFound, body);
+        Assert.StartsWith("**Review done: 1 comment, written below", body);
         Assert.Contains("**Bug: Off by one**", body);
         Assert.True(body.IndexOf("Summary.", StringComparison.Ordinal) < body.IndexOf("Off by one", StringComparison.Ordinal));
         Assert.True(body.IndexOf("Off by one", StringComparison.Ordinal) < body.IndexOf("Automated review", StringComparison.Ordinal));

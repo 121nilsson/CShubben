@@ -5,11 +5,10 @@ namespace Cshubben.Core.Features.AutoReview;
 /// <summary>The words of an automatic review: what is posted on GitHub and what the user is told.</summary>
 public static class AutoReviewText
 {
-    public const string NothingFound = "Claude found nothing in the diff that it could tie to a line.";
-
     /// <summary>
-    /// The body of the review: Claude's summary, a line when there are no inline comments, what Claude did not see, and a footer
-    /// that says the review is automatic, who asked for it and that the account's owner has not read it.
+    /// The body of the review: a first line that says the review is done and how many comments it has, Claude's summary, the comments
+    /// GitHub would not place, what Claude did not see, and a footer that says the review is automatic, who asked for it and that the
+    /// account's owner has not read it.
     /// </summary>
     /// <param name="summary">Claude's own summary; may be empty.</param>
     /// <param name="comments">How many inline comments go with the review.</param>
@@ -17,15 +16,30 @@ public static class AutoReviewText
     /// <param name="inBody">Comments written out here instead of on their lines, for when GitHub would not place them; each is one block of Markdown.</param>
     public static string Body(string? summary, int comments, string askedBy, string viewer, string? notSeen = null, IReadOnlyList<string>? inBody = null)
     {
-        var parts = new List<string>();
-        if (!string.IsNullOrWhiteSpace(summary)) parts.Add(summary.Trim());
         var written = inBody?.Where(b => !string.IsNullOrWhiteSpace(b)).Select(b => b.Trim()).ToList() ?? new List<string>();
-        if (comments <= 0 && written.Count == 0) parts.Add(NothingFound);
+        var parts = new List<string> { Headline(comments, written.Count) };
+        if (!string.IsNullOrWhiteSpace(summary)) parts.Add(summary.Trim());
         parts.AddRange(written);
         if (!string.IsNullOrWhiteSpace(notSeen)) parts.Add(notSeen.Trim());
         parts.Add("---\n" + Footer(askedBy, viewer));
         return string.Join("\n\n", parts);
     }
+
+    /// <summary>
+    /// The first line of a posted review, so a reader sees at once that the review is finished and whether more than the summary
+    /// belongs to it: "**Review done: 3 comments on the diff.**", or, with none, that the summary is all there is.
+    /// </summary>
+    /// <param name="comments">Inline comments on the diff.</param>
+    /// <param name="written">Comments written into the review because GitHub would not place them on their lines.</param>
+    public static string Headline(int comments, int written) =>
+        written > 0
+            ? "**Review done: " + Count(written) + ", written below because GitHub would not place them on their lines.**"
+            : comments > 0
+                ? "**Review done: " + Count(comments) + " on the diff.**"
+                : "**Review done: no comments on the diff.** Claude found nothing to point out on a line, so this summary is the whole review.";
+
+    private static string Count(int comments) =>
+        comments == 1 ? "1 comment" : comments.ToString(CultureInfo.InvariantCulture) + " comments";
 
     /// <summary>The last line of a posted review. When the account's owner asked for it themself, it says so in one clause.</summary>
     public static string Footer(string askedBy, string viewer) =>
