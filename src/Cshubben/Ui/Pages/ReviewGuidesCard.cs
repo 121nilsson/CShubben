@@ -118,8 +118,7 @@ sealed class ReviewGuidesCard : Component<PageContext>
 
         var list = guides.Count == 0
             ? (Element)Kit.Muted("No guides yet.")
-            : VStack(0, guides.Select(g => GuideRow(g, now, g.Scope.Equals(selected, StringComparison.OrdinalIgnoreCase), () => Open(g.Scope))).ToArray())
-                .Margin(-12, 0, -12, 0);
+            : VStack(0, guides.Select(g => GuideRow(g, now, g.Scope.Equals(selected, StringComparison.OrdinalIgnoreCase), () => Open(g.Scope))).ToArray());
 
         var add = FlexRow(
                 TextBox(scopeInput, setScopeInput, placeholderText: "acme or acme/api").Flex(grow: 1, shrink: 1, basis: 0).MinWidth(160)
@@ -171,7 +170,8 @@ sealed class ReviewGuidesCard : Component<PageContext>
 
     private static Element GuideRow(ReviewGuide guide, DateTimeOffset now, bool open, Action onOpen)
     {
-        var first = guide.Text.Split('\n').Select(l => l.Trim().TrimStart('#', '-', ' ')).FirstOrDefault(l => l.Length > 0) ?? "";
+        // The first line that says something: headings are the same in every guide.
+        var first = guide.Text.Split('\n').Select(l => l.Trim()).Where(l => !l.StartsWith('#')).Select(l => l.TrimStart('-', '*', ' ')).FirstOrDefault(l => l.Length > 0) ?? "";
         var content = Grid(
             columns: [GridSize.Star(), GridSize.Auto],
             rows: [GridSize.Auto],
@@ -179,11 +179,11 @@ sealed class ReviewGuidesCard : Component<PageContext>
                 TextBlock((ReviewGuideScope.IsOrganisation(guide.Scope) ? guide.Scope + " (every repository)" : guide.Scope)).SemiBold()
                     .TextTrimming(TextTrimming.CharacterEllipsis),
                 Kit.Muted(first).TextTrimming(TextTrimming.CharacterEllipsis)).Grid(column: 0),
-            Kit.Muted(Age.Format(guide.UpdatedAt, now)).VAlign(VerticalAlignment.Center).Margin(8, 0, 0, 0).Grid(column: 1))
-            .Padding(4, 6);
+            Kit.Muted(Age.Format(guide.UpdatedAt, now)).VAlign(VerticalAlignment.Center).Margin(8, 0, 0, 0).Grid(column: 1));
 
+        // No inner padding, so the text lines up with the rest of the card.
         return Button(content, onOpen)
-            .SubtleButton()
+            .SubtleButton().Padding(0, 6, 0, 6)
             .HAlign(HorizontalAlignment.Stretch).HorizontalContentAlignment(HorizontalAlignment.Stretch)
             .Foreground(open ? Kit.Fg(Tone.Accent) : Theme.PrimaryText)
             .AutomationName("Edit the review guide for " + guide.Scope)
