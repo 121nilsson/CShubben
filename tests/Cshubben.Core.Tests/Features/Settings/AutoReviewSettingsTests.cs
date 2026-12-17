@@ -95,4 +95,19 @@ public class AutoReviewSettingsTests
         Assert.Equal(4, back.AutoReview.MaxPerDay);
         Assert.Equal("priya", Assert.Single(back.AutoReview.People).Login);
     }
+
+    [Fact]
+    public void Setting_a_mark_twice_does_not_undo_it()
+    {
+        // A check box that reports one click twice must not flip the mark back.
+        var once = new AutoReviewSettings().WithPerson("OlleIBinder", true, Now);
+        var twice = once.WithPerson("olleibinder", true, Now.AddMinutes(1));
+        Assert.Same(once, twice);
+        Assert.Equal(Now, Assert.Single(twice.People).Since);
+
+        var off = twice.WithPerson("OlleIBinder", false, Now);
+        Assert.Empty(off.People);
+        Assert.Same(off, off.WithPerson("OlleIBinder", false, Now));
+        Assert.Same(off, off.WithPerson("not valid", true, Now));
+    }
 }

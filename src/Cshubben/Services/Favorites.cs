@@ -44,11 +44,12 @@ static class Favorites
     /// <summary>The automatic review settings as shown (the saved ones, except in the demo).</summary>
     public static AutoReviewSettings AutoReview => _auto;
 
-    /// <summary>True when the person is a favourite who may ask for an automatic review.</summary>
-    public static bool IsAutoReview(string? login) => IsFavorite(login) && _auto.Allows(login);
-
-    /// <summary>Lets the favourite ask for automatic reviews, or takes that back. A new mark counts from now.</summary>
-    public static void ToggleAutoReview(string? login) => _saveAuto?.Invoke(_auto.Toggle(login, DateTimeOffset.UtcNow));
+    /// <summary>Lets the favourite ask for automatic reviews or not, as <paramref name="allowed"/> says. Saves nothing when it already is so.</summary>
+    public static void SetAutoReview(string? login, bool allowed)
+    {
+        var next = _auto.WithPerson(login, allowed, DateTimeOffset.UtcNow);
+        if (!ReferenceEquals(next, _auto)) _saveAuto?.Invoke(next);
+    }
 
     public static void SaveAutoReview(AutoReviewSettings next) => _saveAuto?.Invoke(next);
 }

@@ -1,4 +1,3 @@
-using Cshubben.Core.Features.AutoReview;
 using Cshubben.Core.Shared;
 using Cshubben.Core.Logic;
 using Cshubben.Core.Model;
@@ -76,10 +75,14 @@ static class Inspector
             _ => Card(VStack(6, BodyStrong(Tabs[tab]), Kit.Muted("Coming soon.")))
         };
 
+        // Whether Claude is reviewing this automatically, did, or why not: right under the next step, where the user decides what to do.
+        var autoReview = AutoReviewParts.InspectorCard(pr, snap);
+
         // Everything under the header scrolls, so an open panel (Claude answer, composer) never squeezes the tabs out of view.
         var scrolling = FlexColumn(
             status.Flex(shrink: 0),
             nextStep.Flex(shrink: 0),
+            autoReview?.Flex(shrink: 0),
             Border(quick).Flex(shrink: 0),
             tabs.Flex(shrink: 0),
             body.Flex(shrink: 0)) with { RowGap = 12 };
@@ -108,22 +111,12 @@ static class Inspector
             Border(Empty()).Height(6).Background(Theme.SystemCritical).Grid(column: 1));
 
         var facts = Card(VStack(10,
-            // Wraps: next to an IDE the pane is too narrow for the author, both toggles and three facts on one line.
+            // Wraps: next to an IDE the pane is too narrow for the author, the favourite toggle and two dates on one line.
             FlexRow(
                 HStack(8, Avatars.Of(pr.Author, 28), VStack(0, Kit.Muted("Author"), BodyStrong(pr.Author)),
                     Button(Favorites.IsFavorite(pr.Author) ? "★" : "☆", () => Favorites.Toggle(pr.Author)).SubtleButton().VAlign(VerticalAlignment.Center)
                         .ToolTip(Favorites.IsFavorite(pr.Author) ? "Remove " + pr.Author + " from your favourite people" : "Add " + pr.Author + " to your favourite people")
-                        .AutomationName(Favorites.IsFavorite(pr.Author) ? "Remove from favourite people" : "Add to favourite people"),
-                    // Only a favourite can be marked for automatic reviews (Settings, Automatic reviews).
-                    Favorites.IsFavorite(pr.Author)
-                        ? Button(Favorites.IsAutoReview(pr.Author) ? "✦ Auto-review" : "✧ Auto-review", () => Favorites.ToggleAutoReview(pr.Author)).SubtleButton().VAlign(VerticalAlignment.Center)
-                            .Foreground(Favorites.IsAutoReview(pr.Author) ? Kit.Fg(Tone.Accent) : Theme.SecondaryText)
-                            .ToolTip((Favorites.IsAutoReview(pr.Author)
-                                    ? "Claude reviews automatically when " + pr.Author + " asks for your review. Press to stop."
-                                    : "Let " + pr.Author + " get an automatic Claude review when they ask for your review.")
-                                + (Favorites.AutoReview.Enabled ? "" : " Automatic reviews are switched off in Settings."))
-                            .AutomationName(Favorites.IsAutoReview(pr.Author) ? "Stop automatic reviews for " + pr.Author : "Allow automatic reviews for " + pr.Author)
-                        : null),
+                        .AutomationName(Favorites.IsFavorite(pr.Author) ? "Remove from favourite people" : "Add to favourite people")),
                 // One unit, so the two dates move to the next line together.
                 HStack(12,
                     VStack(0, Kit.Muted("Opened"), BodyStrong(Age.Format(pr.CreatedAt, now) + " ago")),
@@ -131,13 +124,7 @@ static class Inspector
                 with { Wrap = FlexWrap.Wrap, ColumnGap = 12, RowGap = 8 },
             changes,
             Kit.Muted($"+{pr.Additions}  −{pr.Deletions}  ·  {pr.ChangedFiles} files  ·  size {pr.SizeLabel}  ·  "
-                + (pr.Comments == 1 ? "1 comment" : pr.Comments + " comments")).TextWrapping(),
-            // The automatic review of this pull request is being made right now.
-            AutoReviewService.Running is { } running && running.PrId == pr.Id
-                ? HStack(8,
-                    ProgressRing().IsActive().Width(16).Height(16).VAlign(VerticalAlignment.Center),
-                    Kit.Muted("Automatic review for @" + running.AskedBy + " · " + AutoReviewText.RunningLine(running, DateTimeOffset.UtcNow)).TextWrapping())
-                : null));
+                + (pr.Comments == 1 ? "1 comment" : pr.Comments + " comments")).TextWrapping()));
 
         var description = Card(VStack(6, BodyStrong("Description"), Kit.Md(MarkdownTidy.Tidy(pr.Description))));
         var linear = Component<LinearPrCard, PullRequest>(pr).WithKey("linear-" + pr.Id);

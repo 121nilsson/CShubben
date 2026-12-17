@@ -58,7 +58,7 @@ rules for that folder), told they are local copies that can be behind. Secret fi
 by deny rules in every folder Claude may read (checked with Claude Code 2.1.332). Not built: guides shared with the team, a guide per path in a repository.
 
 ### Automatic reviews (`Features/AutoReview`, `Composition/AutoReviewPlanner.cs`, `Services/AutoReviewService.cs`, `Ui/Pages/AutoReviewCard.cs`)
-A favourite who is also **marked** (Settings, Automatic reviews, or ✦ next to the author in the inspector) can get a Claude review without the user pressing anything.
+A favourite who is also **marked** (Settings, Automatic reviews, or "Let @x ask" in the inspector's Automatic review card) can get a Claude review without the user pressing anything.
 Off by default (`AppSettings.AutoReview`); needs "Allow writes to GitHub" and Claude Code, and runs only while the app runs (once per refresh, one review at a time).
 - **Who asked counts, not whose code it is**: the actor of the review request, or the author of the comment. Never the user's own pull request or a bot.
   A review request on a draft waits until the draft is ready; a comment that asks is answered on a draft too, because it is an explicit ask.
@@ -90,6 +90,18 @@ Off by default (`AppSettings.AutoReview`); needs "Allow writes to GitHub" and Cl
   the sidebar (only the ring on the icon rail; the tooltip says who asked, the step and the minutes; a click opens the pull request on GitHub), the same review as
   the top row of "Recent automatic reviews" with its step (Reading the pull request, Claude is reviewing, Checking the findings, Posting the review), and a line
   in the inspector of that pull request. A started review that is no longer running reads "Did not finish". The demo shows one running review.
+- **Status per pull request** (`AutoReviewStatusOf` in Composition, `Ui/AutoReviewParts.cs`): the review queue shows a pill when there is something to say
+  (Claude reviewing, Auto-review queued, Auto-review when ready, Asked before auto-review, blocked, daily limit, Auto-reviewed, failed, retrying, cut short), with
+  the full sentence as its tooltip; the inspector shows the same as an "Automatic review" card under the next step, with "Let @x ask" when the person who asked
+  is a favourite who is not marked. It follows the planner's rules, so the queue never promises a review the planner will not start. A request made before the
+  person was marked (or before the feature was switched on) is not answered, and the card says how to get one anyway. The old ✦ toggle next to the author was
+  removed: it looked like "review this now" but changed who may ask.
+- **Log** (`Page.AutoReviews`, "Auto reviews" in the sidebar, `AutoReviewLog`): every record by local day, the running one on top, a 7-day summary, the full
+  reason when a review was not posted, the commit it read, and buttons to the pull request in the app and on GitHub. Listed once the feature is on or there is a record.
+- **Auto-review now** (`AutoReviewTriggerKind.Manual`, `AutoReviewService.RequestNow`, `AutoReviewNowButton`): a button in the inspector's card on any pull
+  request that is not the user's own, in two steps (what will be posted in their name, then "Review and post"). The press is the request: it needs writes to
+  GitHub and Claude Code, not the switch or a marked person, and not the daily limit. It is queued in memory, goes before planned reviews and starts at once
+  when no other review runs; the queue and the card show it as queued until then. After a review the button reads "Auto-review again".
 Not built: mentions in the description or in inline review comments, a custom word list, choosing the daily limit in the UI (it is in settings.json), a way to
 clear the list. Not verified with a real account: the mention search (`mentions:` with a time, `actor` on the request event), the posted review, cost per review,
 and how a prompt injection in a stranger's diff (a favourite can ask on anyone's pull request) shows in the posted summary.

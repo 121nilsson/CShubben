@@ -55,7 +55,11 @@ static class AutoReviewService
         AutoReviewProgress.Start(DemoTrigger(DateTimeOffset.UtcNow), DateTimeOffset.UtcNow.AddMinutes(-3)) with { Stage = AutoReviewStage.Reviewing };
 
     private static int _busy;
+    private static int _version;
     private static AutoReviewProgress? _running;
+    private static HubSnapshot? _lastSnapshot;
+    private static readonly object ManualGate = new();
+    private static readonly List<AutoReviewTrigger> Manual = new();
     private static DateTimeOffset _mentionsAt = DateTimeOffset.MinValue;
     private static IReadOnlyList<PrMention> _mentions = Array.Empty<PrMention>();
 
@@ -65,8 +69,75 @@ static class AutoReviewService
     /// <summary>The review that is being made right now and the step it is on; null when none is.</summary>
     public static AutoReviewProgress? Running => AppOptions.Demo ? DemoRunning : Volatile.Read(ref _running);
 
-    /// <summary>Raised, on any thread, when a review starts, moves to its next step or ends.</summary>
+    /// <summary>Raised, on any thread, when a review is asked for, starts, moves to its next step or ends.</summary>
     public static event Action? Changed;
+
+    /// <summary>Goes up with every <see cref="Changed"/>, so the shell can tell that something changed even when <see cref="Running"/> did not.</summary>
+    public static int Version => Volatile.Read(ref _version);
+
+    /// <summary>The "Auto-review now" press waiting for this pull request, if any.</summary>
+    public static AutoReviewTrigger? RequestedFor(string prId)
+    {
+        lock (ManualGate) return Manual.FirstOrDefault(t => t.PrId == prId);
+    }
+
+    /// <summary>
+    /// "Auto-review now": Claude reviews the pull request as soon as no other review is running and posts the result in the user's name, like
+    /// any automatic review. Needs writes to GitHub and Claude Code, not the switch or a marked person: the press is the request.
+    /// Returns why it cannot be done, or null when it is queued (or already was).
+    /// </summary>
+    public static string? RequestNow(PullRequest pr)
+    {
+        try
+        {
+            var services = AppServices.Current;
+            if (services.IsDemo || AppOptions.Demo) return "This is demo data: nothing is reviewed or posted.";
+            if (Volatile.Read(ref _lastSnapshot) is not { } snapshot || string.IsNullOrWhiteSpace(snapshot.Viewer))
+                return "Wait for the first refresh to finish, then try again.";
+            if (services.GitHub is not { } hub) return "Connect GitHub first (Settings > Connections).";
+            if (BlockedNow(manual: true) is { } why) return why;
+
+            var now = DateTimeOffset.UtcNow;
+            var trigger = new AutoReviewTrigger(
+                AutoReviewPlanner.ManualKey(pr.Id, now), AutoReviewTriggerKind.Manual, pr.Id, pr.Repo, pr.Number, pr.Title, pr.Url, snapshot.Viewer, now);
+            lock (ManualGate)
+            {
+                if (Manual.Any(t => t.PrId == pr.Id) || Running?.PrId == pr.Id) return null;
+                Manual.Add(trigger);
+            }
+
+            RaiseChanged();
+            Start(snapshot, services.Settings, hub);
+            return null;
+        }
+        catch (Exception ex)
+        {
+            return ErrorText.Describe(ex);
+        }
+    }
+
+    private static AutoReviewTrigger? TakeManual()
+    {
+        lock (ManualGate)
+        {
+            if (Manual.Count == 0) return null;
+            var next = Manual[0];
+            Manual.RemoveAt(0);
+            return next;
+        }
+    }
+
+    private static bool HasManual()
+    {
+        lock (ManualGate) return Manual.Count > 0;
+    }
+
+    /// <summary>Starts a run on the thread pool unless one is going.</summary>
+    private static void Start(HubSnapshot snapshot, AppSettings settings, GitHubHubData hub)
+    {
+        if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0) return;
+        _ = Task.Run(() => RunAsync(snapshot, settings, hub));
+    }
 
     private static AutoReviewTrigger DemoTrigger(DateTimeOffset now) => new(
         "demo:3", AutoReviewTriggerKind.ReviewRequest, "r3", "acme/api", 401, "Add audit log for role changes",
@@ -75,6 +146,12 @@ static class AutoReviewService
     private static void SetRunning(AutoReviewProgress? running)
     {
         Volatile.Write(ref _running, running);
+        RaiseChanged();
+    }
+
+    private static void RaiseChanged()
+    {
+        Interlocked.Increment(ref _version);
         try
         {
             Changed?.Invoke();
@@ -100,19 +177,32 @@ static class AutoReviewService
         return AutoReviewPlanner.Blocked(settings.AutoReview, true, claude.IsDemo || claude.IsAvailable);
     }
 
+    /// <summary>Why nothing can be posted, with the automatic review settings as shown (the demo's included); null when nothing blocks.</summary>
+    /// <param name="manual">For "Auto-review now", which does not need the switch: what blocks it even while automatic reviews are off.</param>
+    public static string? BlockedNow(bool manual = false) =>
+        Blocked(AppServices.Current.Settings with { AutoReview = manual ? Favorites.AutoReview with { Enabled = true } : Favorites.AutoReview });
+
+    /// <summary>
+    /// Where the automatic review of one pull request stands, for the review queue and the inspector. A list reads
+    /// <paramref name="records"/> (<see cref="AutoReviewStore.All"/>) and <paramref name="blocked"/> (<see cref="BlockedNow"/>) once for all its rows.
+    /// </summary>
+    public static AutoReviewStatus? StatusOf(PullRequest pr, HubSnapshot snapshot, IReadOnlyList<AutoReviewRecord> records, string? blocked) =>
+        AutoReviewStatusOf.For(pr, snapshot, Favorites.AutoReview, records, Running, blocked, DateTimeOffset.UtcNow, StartedAt, RequestedFor(pr.Id));
+
     /// <summary>Call after every successful refresh. Returns at once; the work runs on the thread pool.</summary>
     public static void Tick(HubSnapshot? snapshot, AppSettings settings, bool demo, AppServices services)
     {
         try
         {
-            if (demo || snapshot is null || !settings.AutoReview.Enabled || services.GitHub is not { } hub) return;
+            if (demo || snapshot is null) return;
+            Volatile.Write(ref _lastSnapshot, snapshot);
+            var manual = HasManual();
+            if ((!settings.AutoReview.Enabled && !manual) || services.GitHub is not { } hub) return;
             var claude = IntegrationServices.Claude;
-            if (claude.IsDemo || !claude.IsAvailable) return;
-            if (AutoReviewPlanner.Blocked(settings.AutoReview, settings.AllowGitHubWrites, true) is not null) return;
-            // Nobody waits for this, so it stands back while GitHub's budget is low or used up.
-            if (!hub.Rest.BackgroundAllowed()) return;
-            if (Interlocked.CompareExchange(ref _busy, 1, 0) != 0) return;
-            _ = Task.Run(() => RunAsync(snapshot, settings, hub));
+            if (claude.IsDemo || !claude.IsAvailable || !settings.AllowGitHubWrites) return;
+            // Nobody waits for an automatic one, so it stands back while GitHub's budget is low or used up; a press is waited for.
+            if (!manual && !hub.Rest.BackgroundAllowed()) return;
+            Start(snapshot, settings, hub);
         }
         catch (Exception)
         {
@@ -124,6 +214,14 @@ static class AutoReviewService
     {
         try
         {
+            // A press on "Auto-review now" goes first: the user is waiting for it.
+            if (TakeManual() is { } pressed)
+            {
+                await ReviewAsync(pressed, snapshot, hub).ConfigureAwait(false);
+                return;
+            }
+
+            if (!settings.AutoReview.Enabled) return;
             var now = DateTimeOffset.UtcNow;
             if (now - _mentionsAt >= MentionEvery)
             {
@@ -157,6 +255,8 @@ static class AutoReviewService
             Interlocked.Exchange(ref _busy, 0);
             // After the outcome is recorded, so whoever listens reads the finished record.
             if (Volatile.Read(ref _running) is not null) SetRunning(null);
+            // A press that came while this ran does not wait for the next refresh.
+            if (HasManual() && Volatile.Read(ref _lastSnapshot) is { } latest) Start(latest, AppServices.Current.Settings, hub);
         }
     }
 
@@ -211,7 +311,15 @@ static class AutoReviewService
             // The review took minutes. Post only if it is still wanted and still about the code that is there.
             settings = AppServices.Current.Settings;
             var askedForThemself = string.Equals(trigger.AskedBy, snapshot.Viewer, StringComparison.OrdinalIgnoreCase);
-            if (!settings.AutoReview.Enabled || !settings.AllowGitHubWrites || (!askedForThemself && !settings.AutoReview.Allows(trigger.AskedBy)))
+            if (!settings.AllowGitHubWrites)
+            {
+                Finish(record with { State = AutoReviewState.Skipped, Detail = "Writes to GitHub were switched off while Claude was reading.", HeadSha = context.HeadSha });
+                return;
+            }
+
+            // A press on "Auto-review now" is its own permission; the others need the switch and the mark still to be there.
+            if (trigger.Kind != AutoReviewTriggerKind.Manual
+                && (!settings.AutoReview.Enabled || (!askedForThemself && !settings.AutoReview.Allows(trigger.AskedBy))))
             {
                 Finish(record with { State = AutoReviewState.Skipped, Detail = "Automatic reviews were switched off while Claude was reading.", HeadSha = context.HeadSha });
                 return;

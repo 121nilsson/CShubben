@@ -84,6 +84,8 @@ static class PageRegistry
         new(Page.Reviews, "Pull requests", "", "Review queue",
             c => PrListPages.Reviews(c.Snapshot, c.SelectedId, c.Select, c.CompactRows),
             c => new PageBadge(WaitingOnYou(c.Snapshot), Tone.Accent), NeedsData: true),
+        new(Page.AutoReviews, "Pull requests", "", "Auto reviews",
+            AutoReviewsPage.Build, AutoReviewsPage.Badge, Visible: AutoReviewsPage.Visible),
 
         new(Page.Review, "Pull requests", "\uE943", "Code review", BuildReview),
         new(Page.ChangeMap, "Pull requests", "\uE81E", "Change map",

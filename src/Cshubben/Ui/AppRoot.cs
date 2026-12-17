@@ -58,9 +58,11 @@ sealed class AppRoot : Component
 
         // The automatic review that is running, if any: the sidebar, the settings card and the inspector show it.
         var (reviewing, setReviewing) = UseState(AutoReviewService.Running, true);
+        // Also a press on "Auto-review now", which changes no running review but must show as queued at once.
+        var (_, setAutoReviewVersion) = UseState(AutoReviewService.Version, true);
         UseEffect(() =>
         {
-            Action onChanged = () => setReviewing(AutoReviewService.Running);
+            Action onChanged = () => { setReviewing(AutoReviewService.Running); setAutoReviewVersion(AutoReviewService.Version); };
             AutoReviewService.Changed += onChanged;
             return () => AutoReviewService.Changed -= onChanged;
         }, Array.Empty<object>());
@@ -212,6 +214,7 @@ sealed class AppRoot : Component
         // The review page uses the full window, so the inspector is hidden while it is open.
         var selected = page == Page.Review ? null : snap.Find(selectedId);
         Inspector.OpenReview = id => { setSelected(id); setPage(Page.Review); };
+        AutoReviewParts.OpenLog = () => setPage(Page.AutoReviews);
         void SetInspectorTab(int t)
         {
             if (t == 2 && snap.Find(selectedId) is { } pr) { setSelected(pr.Id); setPage(Page.Review); }
