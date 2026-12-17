@@ -73,7 +73,8 @@ Off by default (`AppSettings.AutoReview`); needs "Allow writes to GitHub" and Cl
   (`MentionSearch`: `is:pr is:open mentions:<login> updated:>=<since>` with the last 20 comments, at most every 2 min, 7 days back), because the feed keeps only the
   first line of a comment and only covers repositories that already have a listed pull request.
 - **Nothing old**: only what was asked after the feature was switched on (`Since`) and after the person was marked (`AutoReviewPerson.Since`).
-- **What is posted**: one review with verdict Comment (never Approve or Request changes): Claude's summary, the findings `FindingVerifier` could tie to a line as
+- **What is posted**: one review with verdict Comment (never Approve or Request changes): a first line that says the review is done and how many
+  comments it has ("**Review done: 3 comments on the diff.**", or that the summary is the whole review), Claude's summary, the findings `FindingVerifier` could tie to a line as
   inline comments, what Claude did not see, and "*Automated review by Claude, asked for by @x. @you has not read it yet.*" If GitHub refuses the inline comments the same
   points go into the text. The run is the same as the button's (`Services/ClaudeReviewRun.cs`, shared with the review page): diff, pull request context, lookup tools,
   and the checked-out code when the repository has a local clone (falls back to the diff when the checkout fails). `ClaudeFeature.AutoReview` picks model and effort.
