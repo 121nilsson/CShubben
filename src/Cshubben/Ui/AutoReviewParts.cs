@@ -18,17 +18,9 @@ static class AutoReviewParts
     /// <summary>Goes to the log of automatic reviews. The shell sets it; the default does nothing.</summary>
     public static Action OpenLog { get; set; } = () => { };
 
-    /// <summary>The pill for a list row: a ring while Claude is reviewing, the full sentence as its tooltip.</summary>
-    public static Element Pill(AutoReviewStatus status)
-    {
-        Element pill = status.Kind == AutoReviewStatusKind.Running
-            ? Border(HStack(6,
-                    ProgressRing().IsActive().Width(12).Height(12).VAlign(VerticalAlignment.Center),
-                    TextBlock(status.Short).FontSize(12).SemiBold().Foreground(Kit.Fg(status.Tone))))
-                .Background(Kit.Bg(status.Tone)).CornerRadius(10).Padding(8, 2)
-            : Kit.Pill(status.Short, status.Tone);
-        return pill.ToolTip(status.Sentence).AutomationName(status.Short + ". " + status.Sentence);
-    }
+    /// <summary>The pill for a list row, the full sentence as its tooltip. (A ring inside a pill this small renders as a stray arc.)</summary>
+    public static Element Pill(AutoReviewStatus status) =>
+        Kit.Pill(status.Short, status.Tone).ToolTip(status.Sentence).AutomationName(status.Short + ". " + status.Sentence);
 
     /// <summary>
     /// The inspector's card: what is happening with the automatic review of this pull request and what the user can do about it. Null when
@@ -64,6 +56,8 @@ static class AutoReviewParts
         return Card(VStack(8,
             HStack(8, Kit.Muted("AUTOMATIC REVIEW").VAlign(VerticalAlignment.Center), Pill(status)),
             Kit.Muted(sentence).TextWrapping(),
-            FlexRow(action, onGitHub, log) with { Wrap = Microsoft.UI.Reactor.Layout.FlexWrap.Wrap, ColumnGap = 4, RowGap = 4 }));
+            // Subtle buttons carry their own padding: pulled left so their text lines up with the sentence, unless a real button leads.
+            (FlexRow(action, onGitHub, log) with { Wrap = Microsoft.UI.Reactor.Layout.FlexWrap.Wrap, ColumnGap = 4, RowGap = 4 })
+                .Margin(action is null ? -11 : 0, 0, 0, 0)));
     }
 }
